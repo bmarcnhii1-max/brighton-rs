@@ -1,0 +1,10 @@
+[package]
+name = "brighton-hooks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Pure standard-library implementation: the hooks define their own minimal
+# guest-memory / CPU-context traits instead of depending on the in-progress
+# platform and display crates.
