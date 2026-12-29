@@ -346,6 +346,12 @@ const RUNTIME_INIT: RuntimeState = RuntimeState {
     touch_diagnostics: String::new(),
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RequestOutcome {
+    NotRunning,
+    Timeout,
+}
+
 impl RuntimeState {
     fn snapshot(&self) -> Option<Snapshot> {
         match self.session.as_ref()? {
@@ -453,30 +459,33 @@ impl RuntimeState {
     }
 
     /// Sends a command to a running emulation thread and waits for its reply.
-    /// Returns `Err(())` when the session is idle/finished or the thread did
-    /// not answer in time; the caller then joins and uses the idle session.
+    /// `NotRunning` means the session is idle or the thread finished; the
+    /// caller may use the idle session directly. `Timeout` means the thread is
+    /// alive but busy (for example inside a long guest call): the caller must
+    /// leave the session running instead of stopping it.
     fn running_request<T>(
         &self,
         make: impl FnOnce(mpsc::Sender<T>) -> Command,
-    ) -> Result<T, ()> {
+    ) -> Result<T, RequestOutcome> {
         let Some(SessionSlot::Running(running)) = self.session.as_ref() else {
-            return Err(());
+            return Err(RequestOutcome::NotRunning);
         };
         if running.handle.as_ref().map_or(true, |handle| handle.is_finished()) {
-            return Err(());
+            return Err(RequestOutcome::NotRunning);
         }
         let Some(bridge) = self.bridge.as_ref() else {
-            return Err(());
+            return Err(RequestOutcome::NotRunning);
         };
         let (sender, receiver) = mpsc::channel();
         let command = make(sender);
         if bridge.shared.commands.send(command).is_err() {
-            return Err(());
+            return Err(RequestOutcome::NotRunning);
         }
         bridge.signal();
         match receiver.recv_timeout(Duration::from_millis(1_000)) {
             Ok(value) => Ok(value),
-            Err(_) => Err(()),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(RequestOutcome::Timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(RequestOutcome::NotRunning),
         }
     }
 
@@ -489,8 +498,9 @@ impl RuntimeState {
         };
         match result {
             Ok(info) => Some(info),
-            Err(()) => {
-                // Idle session, or a thread that need stopping: use it directly.
+            Err(RequestOutcome::Timeout) => None,
+            Err(RequestOutcome::NotRunning) => {
+                // Idle session, or a thread that finished: use it directly.
                 if matches!(self.session.as_ref(), Some(SessionSlot::Running(_))) {
                     self.force_idle();
                 }
@@ -1065,10 +1075,11 @@ pub unsafe extern "C" fn brighton_session_forward(
         lan,
         reply,
     });
-    if result.is_err() {
-        if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
-            state.force_idle();
-        }
+    if matches!(result, Err(RequestOutcome::Timeout)) {
+        let _ = runtime_message("the ios is busy, try again", error, error_capacity);
+        return BRIGHTON_SESSION_STATE;
+    }
+    if matches!(result, Err(RequestOutcome::NotRunning)) {
         result = match state.session.as_mut() {
             Some(SessionSlot::Idle(session)) => {
                 Ok(session.open_forward(host_port, ios_port, lan))
@@ -1102,9 +1113,7 @@ pub extern "C" fn brighton_session_orientation(token: u64, turns: i32) -> i32 {
     }
     state.reap_finished();
     if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
-        if state.running_request(|reply| Command::Orientation { turns, reply }).is_err() {
-            state.force_idle();
-        }
+        let _ = state.running_request(|reply| Command::Orientation { turns, reply });
     }
     if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
         session.set_orientation(turns);
@@ -1134,17 +1143,12 @@ pub extern "C" fn brighton_session_acceleration(
         f64::from(z) / 1000.0,
     );
     if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
-        if state
-            .running_request(|reply| Command::Acceleration {
-                x: ax,
-                y: ay,
-                z: az,
-                reply,
-            })
-            .is_err()
-        {
-            state.force_idle();
-        }
+        let _ = state.running_request(|reply| Command::Acceleration {
+            x: ax,
+            y: ay,
+            z: az,
+            reply,
+        });
     }
     if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
         session.set_acceleration(ax, ay, az);
@@ -1363,7 +1367,18 @@ pub unsafe extern "C" fn brighton_session_boot_screen(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(info) = state.display_request(false) else {
+    state.reap_finished();
+    let info = match state.session.as_mut() {
+        Some(SessionSlot::Running(_)) => {
+            state.bridge.as_ref().map(|bridge| bridge.shared.status().display)
+        }
+        Some(SessionSlot::Idle(session)) => Some(crate::bridge::DisplayInfo {
+            boot_screen: session.0.display.shows_boot_screen(),
+            panel_lit: session.0.display.is_lit(),
+        }),
+        None => None,
+    };
+    let Some(info) = info else {
         return BRIGHTON_SESSION_STALE;
     };
     *showing = i32::from(info.boot_screen);
@@ -1383,9 +1398,17 @@ pub unsafe extern "C" fn brighton_session_panel_lit(token: u64, lit: *mut i32) -
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let panel = match state.display_request(false) {
-        Some(info) => info.panel_lit,
-        None => return BRIGHTON_SESSION_STALE,
+    state.reap_finished();
+    let panel = match state.session.as_mut() {
+        Some(SessionSlot::Running(_)) => state
+            .bridge
+            .as_ref()
+            .map(|bridge| bridge.shared.status().display.panel_lit),
+        Some(SessionSlot::Idle(session)) => Some(session.0.display.is_lit()),
+        None => None,
+    };
+    let Some(panel) = panel else {
+        return BRIGHTON_SESSION_STALE;
     };
     if !panel {
         state.blank_deadline = 0;
@@ -1529,9 +1552,7 @@ pub unsafe extern "C" fn brighton_session_messages(
     }
     state.reap_finished();
     if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
-        if state.running_request(|reply| Command::DrainMessages { reply }).is_err() {
-            state.force_idle();
-        }
+        let _ = state.running_request(|reply| Command::DrainMessages { reply });
     }
     if state.message_offset == state.messages.len() {
         let Some(snapshot) = state.snapshot() else {
@@ -1710,9 +1731,7 @@ pub unsafe extern "C" fn brighton_session_launches(
     }
     state.reap_finished();
     if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
-        if state.running_request(|reply| Command::DrainMessages { reply }).is_err() {
-            state.force_idle();
-        }
+        let _ = state.running_request(|reply| Command::DrainMessages { reply });
     }
     if state.launch_offset == state.launches.len() {
         if state.session.is_none() {
@@ -1893,10 +1912,10 @@ pub unsafe extern "C" fn brighton_session_wifi_request(
     }
     state.reap_finished();
     let mut result = state.running_request(|reply| Command::WifiRequest { reply });
-    if result.is_err() {
-        if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
-            state.force_idle();
-        }
+    if matches!(result, Err(RequestOutcome::Timeout)) {
+        return BRIGHTON_SESSION_STATE;
+    }
+    if matches!(result, Err(RequestOutcome::NotRunning)) {
         result = match state.session.as_mut() {
             Some(SessionSlot::Idle(session)) => Ok(session.0.wifi.next()),
             _ => return BRIGHTON_SESSION_STALE,
@@ -1937,10 +1956,10 @@ pub unsafe extern "C" fn brighton_session_wifi_reply(
         bytes: owned.clone(),
         reply,
     });
-    if result.is_err() {
-        if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
-            state.force_idle();
-        }
+    if matches!(result, Err(RequestOutcome::Timeout)) {
+        return BRIGHTON_SESSION_STATE;
+    }
+    if matches!(result, Err(RequestOutcome::NotRunning)) {
         result = match state.session.as_mut() {
             Some(SessionSlot::Idle(session)) => Ok(session.0.wifi.reply(&owned)),
             _ => return BRIGHTON_SESSION_STALE,

@@ -884,7 +884,14 @@ static int run(struct screen *screen, uint64_t token, FILE *wire, int dimensions
         int32_t state, jit;
         uint64_t retired, time;
         if (brighton_session_snapshot(token, &state, &retired, &time, &jit)) return -1;
-        if (state == BRIGHTON_IOS_SHUT_DOWN || state == BRIGHTON_IOS_STOPPED) return 0;
+        if (state == BRIGHTON_IOS_SHUT_DOWN || state == BRIGHTON_IOS_STOPPED) {
+            fprintf(stderr, "Brighton: guest %s\n", state == BRIGHTON_IOS_SHUT_DOWN ? "shut down" : "stopped");
+            char messages[4096];
+            for (int chunk = 0; chunk < 64 && !brighton_session_messages(token, messages, sizeof(messages)) && messages[0]; chunk++)
+                fputs(messages, stderr);
+            fflush(stderr);
+            return 0;
+        }
         if (state == BRIGHTON_IOS_PANICKED || state == BRIGHTON_IOS_HALTED) return -1;
         if (performance && sample_performance(&sample, now, retired)) {
             fprintf(stderr, "Brighton: could not read process CPU time\n");

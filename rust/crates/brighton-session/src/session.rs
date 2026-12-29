@@ -525,10 +525,28 @@ pub type SessionDisplay = DisplayScanout<
     PlatformH2PDart,
 >;
 
-struct CpuBlockDisk<'a> {
+pub(crate) struct CpuBlockDisk<'a> {
     cpu: &'a mut Cpu,
     ram_base: u32,
     ram_bytes: usize,
+}
+
+pub(crate) fn handle_block_disk_stop(
+    cpu: &mut Cpu,
+    disk: &Rc<RefCell<BrightonBlockDisk>>,
+    address: u32,
+    ram_bytes: usize,
+) -> Result<(), String> {
+    let ram_base = IOSMemoryLayout::RAM_PHYSICAL_BASE;
+    let mut adapter = CpuBlockDisk {
+        cpu,
+        ram_base,
+        ram_bytes,
+    };
+    let mut disk = disk.borrow_mut();
+    disk.handle(address, &mut adapter)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 impl BlockDiskCpu for CpuBlockDisk<'_> {
@@ -609,7 +627,7 @@ pub struct EmulationSession {
     gl_presented: Rc<Cell<bool>>,
     persistent_root_filesystem: bool,
     nor_flash_url: PathBuf,
-    block_disk: Option<BrightonBlockDisk>,
+    block_disk: Option<Rc<RefCell<BrightonBlockDisk>>>,
     cpu_power: Option<S5L8922XCPUPower>,
     external_disk: Option<Rc<RefCell<ExternalDisk>>>,
     external_disk_size: usize,
@@ -649,6 +667,8 @@ pub struct EmulationSession {
     statistic_values: Vec<Statistic>,
     table_text: String,
     pace_anchor: Option<(u64, u64)>,
+    display_info: DisplayInfo,
+    last_display_probe: u64,
     dbt: Option<DbtSession>,
 }
 
@@ -856,15 +876,15 @@ impl EmulationSession {
         if disk_size == 0 || disk_size > BrightonBlockDisk::MAXIMUM_BYTES {
             return Err(SessionError::InvalidDiskSize(disk_size));
         }
-        let mut block_disk: Option<BrightonBlockDisk> = None;
+        let mut block_disk: Option<Rc<RefCell<BrightonBlockDisk>>> = None;
         let mut external_disk: Option<Rc<RefCell<ExternalDisk>>> = None;
         let mut external_disk_size = 0usize;
         if let Some(profile) = BrightonBlockDisk::profile_for(kernel) {
-            block_disk = Some(BrightonBlockDisk::open(
+            block_disk = Some(Rc::new(RefCell::new(BrightonBlockDisk::open(
                 root_filesystem,
                 persistent,
                 *profile,
-            )?);
+            )?)));
         } else {
             if device.services.firmware == Firmware::Ios3 {
                 return Err(HFSPlusError::unsupported(
@@ -937,8 +957,8 @@ impl EmulationSession {
         );
         let mut ram_disk_range = 0..0;
         if let Some(address) = prepared.ram_disk_address {
-            if let Some(disk) = block_disk.as_mut() {
-                disk.set_scratch(address);
+            if let Some(disk) = block_disk.as_ref() {
+                disk.borrow_mut().set_scratch(address);
             }
             let start = address.wrapping_sub(IOSMemoryLayout::RAM_PHYSICAL_BASE) as usize;
             ram_disk_range = start..start.saturating_add(BrightonBlockDisk::SCRATCH_BYTES);
@@ -952,7 +972,7 @@ impl EmulationSession {
                 cpu.breakpoints.insert(power.sleep_loop());
             }
             if let Some(disk) = block_disk.as_ref() {
-                cpu.breakpoints.extend(disk.profile.stops());
+                cpu.breakpoints.extend(disk.borrow().profile.stops());
             }
         }
         // A disk prepared for the desktop adapter launches brighton_netd_desktop,
@@ -1036,6 +1056,8 @@ impl EmulationSession {
                     backend,
                     move |message| record_diagnostic(&report_diagnostics, message),
                     gl_presented.clone(),
+                    block_disk.clone(),
+                    ram_bytes,
                 );
                 gl_driver = Some(driver);
                 gl_addresses = addresses;
@@ -1167,6 +1189,8 @@ impl EmulationSession {
             statistic_values: Vec::new(),
             table_text: String::new(),
             pace_anchor: None,
+            display_info: DisplayInfo::default(),
+            last_display_probe: 0,
             dbt,
         })
     }
@@ -1258,6 +1282,10 @@ impl EmulationSession {
             touch_diagnostics: touch,
             storage_error: self.storage_flush_error.clone(),
             jit_available: self.dbt.is_some(),
+            display: crate::bridge::DisplayInfo {
+                boot_screen: self.display.shows_boot_screen(),
+                panel_lit: self.display.is_lit(),
+            },
         };
         let shared = Arc::new(BridgeShared::new(command_sender, status, frame));
         self.bridge = Some(shared.clone());
@@ -1286,6 +1314,14 @@ impl EmulationSession {
                 self.platform.touch.borrow().diagnostics(),
             )
         };
+        let now = host_uptime_nanoseconds();
+        if now.wrapping_sub(self.last_display_probe) >= 50_000_000 {
+            self.last_display_probe = now;
+            self.display_info = DisplayInfo {
+                boot_screen: self.display.shows_boot_screen(),
+                panel_lit: self.display.is_lit(),
+            };
+        }
         bridge.publish_status(Status {
             state: self.state.clone(),
             retired,
@@ -1293,6 +1329,7 @@ impl EmulationSession {
             touch_diagnostics: touch,
             storage_error: self.storage_flush_error.clone(),
             jit_available: self.dbt.is_some(),
+            display: self.display_info.clone(),
         });
     }
 
@@ -1424,6 +1461,10 @@ impl EmulationSession {
             touch_diagnostics: touch,
             storage_error: self.storage_flush_failure_description(),
             jit_available: self.dbt.is_some(),
+            display: crate::bridge::DisplayInfo {
+                boot_screen: self.display.shows_boot_screen(),
+                panel_lit: self.display.is_lit(),
+            },
         });
     }
 
@@ -1555,8 +1596,8 @@ impl EmulationSession {
 
     pub fn flush_storage(&mut self) -> Result<(), SessionError> {
         self.flush_nor()?;
-        if let Some(disk) = self.block_disk.as_mut() {
-            disk.flush().map_err(SessionError::Hfs)?;
+        if let Some(disk) = self.block_disk.as_ref() {
+            disk.borrow_mut().flush().map_err(SessionError::Hfs)?;
         }
         if let Some(disk) = self.external_disk.as_ref() {
             disk.borrow()
@@ -2388,17 +2429,11 @@ impl EmulationSession {
                 return Ok(BreakAction::InnerStop);
             }
         }
-        let ram_base = IOSMemoryLayout::RAM_PHYSICAL_BASE;
-        let ram_bytes = self.ram_bytes;
-        if let Some(block_disk) = self.block_disk.as_mut() {
-            if block_disk.profile.stops().contains(&address) {
+        if let Some(block_disk) = self.block_disk.as_ref() {
+            if block_disk.borrow().profile.stops().contains(&address) {
+                let ram_bytes = self.ram_bytes;
                 let mut cpu = self.cpu.borrow_mut();
-                let mut adapter = CpuBlockDisk {
-                    cpu: &mut cpu,
-                    ram_base,
-                    ram_bytes,
-                };
-                match block_disk.handle(address, &mut adapter) {
+                match handle_block_disk_stop(&mut cpu, block_disk, address, ram_bytes) {
                     Ok(_) => {}
                     Err(error) => {
                         return Err(State::Halted(format!("ios disk I/O failed: {error}")));
@@ -2554,6 +2589,8 @@ impl EmulationSession {
                         backend,
                         move |message| record_diagnostic(&gl_diagnostics, message),
                         presented,
+                        self.block_disk.clone(),
+                        self.ram_bytes,
                     )
                 };
                 self.gl = Some(driver);

@@ -145,7 +145,7 @@ fn session_ios_call_runs_arm_and_thumb_programs_and_restores_cpu() {
         cpu.cpsr.set_thumb_state(false);
     }
     let mut gl_cpu = SessionGlCpu::new(cpu.clone());
-    let mut call = SessionGlCall;
+    let mut call = SessionGlCall::new(None, 0);
     assert_eq!(call.call(&mut gl_cpu, 0x100, &[40, 2]), Some(42));
     assert_eq!(call.call(&mut gl_cpu, 0x201, &[10]), Some(15));
     assert!(cpu.borrow().last_error.is_none());
@@ -186,6 +186,8 @@ fn gl_hooks_are_installed_for_ios5_6_and_return_callback_values() {
         Box::new(StubBackend { presents: 0 }),
         |_| {},
         presented.clone(),
+        None,
+        0,
     );
     let firmware = brighton_display::gl::BrightonIOSGLFirmware::IOS6;
     let engine = firmware.engine.unwrap();
@@ -234,6 +236,8 @@ fn gl_hooks_cover_ios3_loader_stubs_and_translated_slots() {
         Box::new(StubBackend { presents: 0 }),
         |_| {},
         presented,
+        None,
+        0,
     );
     let firmware = brighton_display::gl::BrightonIOSGLFirmware::IOS3;
     assert_eq!(addresses.len(), 6 + 16 + firmware.slot_count);

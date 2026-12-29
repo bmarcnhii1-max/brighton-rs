@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use brighton_boot::block_disk::BrightonBlockDisk;
 use brighton_cpu::armv7::{Access as CpuAccess, Cpu};
 use brighton_display::device::{BrightonDevice, BrightonFirmware};
 use brighton_display::gl::driver::{IO3_DLOPEN, IO3_DLSYM};
@@ -48,7 +49,13 @@ impl SessionGlCpu {
     /// `HookContext`; here we temporarily point the CPU at the callee, keep
     /// only the return-address breakpoint active and restore every CPU field
     /// afterwards. The returned value is `r0` at the return breakpoint.
-    fn call_guest(&mut self, function: u32, arguments: &[u32]) -> Option<u32> {
+    fn call_guest(
+        &mut self,
+        function: u32,
+        arguments: &[u32],
+        block_disk: Option<&Rc<RefCell<BrightonBlockDisk>>>,
+        ram_bytes: usize,
+    ) -> Option<u32> {
         if arguments.len() > 4 || (function & 2 != 0 && function & 1 == 0) {
             return None;
         }
@@ -57,10 +64,11 @@ impl SessionGlCpu {
         let saved_cpsr = cpu.cpsr.raw_value;
         let saved_it = cpu.it_state;
         let saved_current_it = cpu.current_instruction_it_state;
-        let saved_breakpoints = std::mem::replace(
-            &mut cpu.breakpoints,
-            HashSet::from([RETURN_ADDRESS]),
-        );
+        let mut stops = HashSet::from([RETURN_ADDRESS]);
+        if let Some(disk) = block_disk {
+            stops.extend(disk.borrow().profile.stops());
+        }
+        let saved_breakpoints = std::mem::replace(&mut cpu.breakpoints, stops);
         let saved_native = std::mem::take(&mut cpu.native_functions);
         let saved_error = cpu.last_error.take();
         let saved_supervisor = cpu.user_supervisor_call_filter.take();
@@ -94,8 +102,29 @@ impl SessionGlCpu {
             if let Some(address) = cpu.hit_breakpoint {
                 if address == RETURN_ADDRESS {
                     result = Some(cpu.registers[0]);
+                    break;
                 }
-                break;
+                let disk_stop = block_disk.is_some_and(|disk| {
+                    disk.borrow().profile.stops().contains(&address)
+                });
+                if disk_stop {
+                    if let Some(disk) = block_disk {
+                        match crate::session::handle_block_disk_stop(
+                            &mut cpu,
+                            disk,
+                            address,
+                            ram_bytes,
+                        ) {
+                            Ok(()) => {
+                                cpu.hit_breakpoint = None;
+                                continue;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+                cpu.hit_breakpoint = None;
+                continue;
             }
             if cpu.last_error.is_some() || cpu.idle_blocked || started == 0 {
                 break;
@@ -265,7 +294,22 @@ impl GLCPU for SessionGlCpu {
 }
 
 /// Synchronous `IOSCall` adapter used by the session GL driver.
-pub struct SessionGlCall;
+pub struct SessionGlCall {
+    block_disk: Option<Rc<RefCell<BrightonBlockDisk>>>,
+    ram_bytes: usize,
+}
+
+impl SessionGlCall {
+    pub fn new(
+        block_disk: Option<Rc<RefCell<BrightonBlockDisk>>>,
+        ram_bytes: usize,
+    ) -> Self {
+        Self {
+            block_disk,
+            ram_bytes,
+        }
+    }
+}
 
 impl IOSCall<SessionGlCpu> for SessionGlCall {
     fn call(
@@ -274,7 +318,8 @@ impl IOSCall<SessionGlCpu> for SessionGlCall {
         function: u32,
         arguments: &[u32],
     ) -> Option<u32> {
-        cpu.call_guest(function, arguments)
+        let disk = self.block_disk.as_ref();
+        cpu.call_guest(function, arguments, disk, self.ram_bytes)
     }
 }
 
@@ -377,6 +422,8 @@ pub fn install_gl_hooks(
     backend: Box<dyn BrightonGLBackend>,
     report: impl FnMut(&str) + 'static,
     presented: Rc<Cell<bool>>,
+    block_disk: Option<Rc<RefCell<BrightonBlockDisk>>>,
+    ram_bytes: usize,
 ) -> (Rc<RefCell<SessionGl>>, Vec<u32>) {
     let report: Report = Rc::new(RefCell::new(Box::new(report)));
     let firmware = match device.firmware {
@@ -395,7 +442,7 @@ pub fn install_gl_hooks(
         device,
         slide,
         None,
-        SessionGlCall,
+        SessionGlCall::new(block_disk, ram_bytes),
         backend,
         driver_report,
     );

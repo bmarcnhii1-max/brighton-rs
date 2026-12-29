@@ -27,6 +27,7 @@ pub struct Status {
     pub touch_diagnostics: String,
     pub storage_error: Option<String>,
     pub jit_available: bool,
+    pub display: DisplayInfo,
 }
 
 #[derive(Debug, Clone, Default)]
