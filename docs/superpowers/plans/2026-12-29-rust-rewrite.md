@@ -63,8 +63,12 @@ GitHub's byte statistics; only vendored lwIP (~22%), guest-side `ios-tools` C
 ### Wave 3 — firmware & disk (~6.3k Swift lines, 44 files) — in progress
 
 Done so far: `FirmwareParsingError`, `AppleLZSS` + `Adler32`,
-`ZipArchiveReader` (stored + deflate entries, central directory, ZIP64 rejection).
-Remaining: boot helpers, HFS+/UDIF/decmpfs, IPA/bootstrap resources.
+`ZipArchiveReader` (stored + deflate entries, central directory, ZIP64 rejection),
+`DeviceTreeMemoryMap` (nodes, phandles, reg/ranges translation, peripheral
+regions with aliases), `DeviceTreePatcher` (clock placeholders, pram, NVRAM
+image, RAMDisk, debugging, panel/dot-pitch/display-scale/VRAM, iPad identity,
+no-effaceable-storage, network UART, IOP hiding, S5L8922 devices).
+Remaining: IMG3/decryption/boot logo, HFS+/UDIF/decmpfs, IPA/bootstrap resources.
 - parsing: `ZipArchiveReader`, `FirmwareParsingError`.
 - boot: `AppleLZSS`, `DeviceTreeMemoryMap`, `DeviceTreePatcher`,
   `FirmwareDecryption`, `IMG3Container`, `ReferenceFirmwareKeys`,
