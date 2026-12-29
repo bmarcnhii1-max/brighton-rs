@@ -55,7 +55,7 @@ GitHub's byte statistics; only vendored lwIP (~22%), guest-side `ios-tools` C
 - Tests ported from `FlatPhysicalMemoryTests`, `SegmentedMemoryBusTests`,
   `PL192InterruptControllerTests` plus new timer/watchdog/MMIO tests.
 
-### Wave 2 — crypto & compression (~260 Swift lines + core C)
+### Wave 2 — crypto & compression (~260 Swift lines + core C) — done
 - AES-CBC (128/192/256), SHA1, SHA256 (replaces `core/crypto/*.c` too).
 - zlib inflate (replaces `core/compression/inflate.c`), Apple LZSS helper.
 - `brighton-crypto`: `brighton_aes_crypt`, `brighton_hash_*` equivalents.

@@ -3,6 +3,17 @@
 version = 4
 
 [[package]]
+name = "brighton-compression"
+version = "0.1.0"
+dependencies = [
+ "brighton-crypto",
+]
+
+[[package]]
+name = "brighton-crypto"
+version = "0.1.0"
+
+[[package]]
 name = "brighton-input"
 version = "0.1.0"
 

@@ -1,0 +1,8 @@
+[package]
+name = "brighton-compression"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+brighton-crypto = { path = "../brighton-crypto" }
