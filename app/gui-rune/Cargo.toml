@@ -1,0 +1,23 @@
+[package]
+name = "brighton-gui-rune"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Brighton desktop console prototype on Rune (Rust GPU UI)"
+
+[dependencies]
+# Pin Rune to a dev revision; update deliberately (the framework is pre-release).
+rune = { git = "https://github.com/anomalyco/rune", rev = "b19a81d8c4bbf71344b966554c87ec792f9e3f60" }
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+codegen-units = 32
+
+[profile.dev.package."*"]
+debug = false
+codegen-units = 16
+
+[profile.dev.build-override]
+opt-level = 0
+debug = 0
