@@ -2,10 +2,14 @@
 //! `engine/firmware/**`. Wave 3 grows this crate one module at a time.
 
 pub mod boot_logo;
+pub mod code_directory;
+pub mod decmpfs;
 pub mod decryption;
 pub mod dt_map;
 pub mod dt_patch;
 mod error;
+pub mod hfs;
+pub mod hfs_journal;
 pub mod img3;
 pub mod keys;
 mod lzss;

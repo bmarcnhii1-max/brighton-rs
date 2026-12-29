@@ -70,7 +70,9 @@ image, RAMDisk, debugging, panel/dot-pitch/display-scale/VRAM, iPad identity,
 no-effaceable-storage, network UART, IOP hiding, S5L8922 devices).
 Also done: `IMG3Container`, `FirmwareDecryption` (AES-256-CBC),
 `ReferenceFirmwareKeys`, `BrightonBootLogo` (iBootIm decode + screen centering).
-Remaining: HFS+/UDIF/decmpfs, IPA/bootstrap resources.
+Also done: HFS+ base types/errors/volume header, `Decmpfs` (types 1/3/4),
+`CodeDirectory` page hashes, `HFSPlusJournal` replay. Remaining: HFSPlusVolume/
+Writer, UDIF, IPA/bootstrap resources.
 - parsing: `ZipArchiveReader`, `FirmwareParsingError`.
 - boot: `AppleLZSS`, `DeviceTreeMemoryMap`, `DeviceTreePatcher`,
   `FirmwareDecryption`, `IMG3Container`, `ReferenceFirmwareKeys`,
