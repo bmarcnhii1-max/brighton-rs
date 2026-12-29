@@ -134,6 +134,98 @@ impl HFSPlusVolumeHeader {
     pub fn set_next_catalog_id(&mut self, value: u32) {
         put_be32(&mut self.bytes, 64, value);
     }
+
+    pub fn allocation_file(&self) -> HFSPlusForkData {
+        HFSPlusForkData::from_bytes(&self.bytes, 112)
+    }
+
+    pub fn extents_file(&self) -> HFSPlusForkData {
+        HFSPlusForkData::from_bytes(&self.bytes, 192)
+    }
+
+    pub fn catalog_file(&self) -> HFSPlusForkData {
+        HFSPlusForkData::from_bytes(&self.bytes, 272)
+    }
+
+    pub fn attributes_file(&self) -> HFSPlusForkData {
+        HFSPlusForkData::from_bytes(&self.bytes, 352)
+    }
+}
+
+/// An HFS+ extent descriptor: a run of allocation blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HFSPlusExtent {
+    pub start_block: u32,
+    pub block_count: u32,
+}
+
+/// \`HFSPlusForkData\`: a fork's size and its first eight extents (80 bytes on disk).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HFSPlusForkData {
+    pub logical_size: u64,
+    pub clump_size: u32,
+    pub total_blocks: u32,
+    pub extents: [HFSPlusExtent; 8],
+}
+
+impl Default for HFSPlusForkData {
+    fn default() -> Self {
+        Self {
+            logical_size: 0,
+            clump_size: 0,
+            total_blocks: 0,
+            extents: [HFSPlusExtent::default(); 8],
+        }
+    }
+}
+
+impl HFSPlusForkData {
+    pub const BYTE_COUNT: usize = 80;
+
+    pub fn from_bytes(bytes: &[u8], at: usize) -> Self {
+        let mut extents = [HFSPlusExtent::default(); 8];
+        for (index, extent) in extents.iter_mut().enumerate() {
+            *extent = HFSPlusExtent {
+                start_block: be32(bytes, at + 16 + index * 8),
+                block_count: be32(bytes, at + 20 + index * 8),
+            };
+        }
+        Self {
+            logical_size: be64(bytes, at),
+            clump_size: be32(bytes, at + 8),
+            total_blocks: be32(bytes, at + 12),
+            extents,
+        }
+    }
+
+    pub fn write(&self, bytes: &mut [u8], at: usize) {
+        put_be64(bytes, at, self.logical_size);
+        put_be32(bytes, at + 8, self.clump_size);
+        put_be32(bytes, at + 12, self.total_blocks);
+        for (index, extent) in self.extents.iter().enumerate() {
+            put_be32(bytes, at + 16 + index * 8, extent.start_block);
+            put_be32(bytes, at + 20 + index * 8, extent.block_count);
+        }
+    }
+
+    pub fn contiguous(
+        logical_size: u64,
+        start_block: u32,
+        block_count: u32,
+        clump_size: u32,
+    ) -> Self {
+        let mut fork = Self::default();
+        fork.logical_size = logical_size;
+        fork.clump_size = clump_size;
+        fork.total_blocks = block_count;
+        if block_count > 0 {
+            fork.extents[0] = HFSPlusExtent {
+                start_block,
+                block_count,
+            };
+        }
+        fork
+    }
 }
 
 /// A file read through standard I/O as a volume byte source.
