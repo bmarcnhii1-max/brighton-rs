@@ -1,0 +1,12 @@
+[package]
+name = "brighton-boot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brighton-memory = { path = "../brighton-memory" }
+brighton-firmware = { path = "../brighton-firmware" }
+brighton-crypto = { path = "../brighton-crypto" }
+brighton-compression = { path = "../brighton-compression" }
+brighton-hooks = { path = "../brighton-hooks" }
