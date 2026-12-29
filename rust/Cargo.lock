@@ -18,6 +18,7 @@ name = "brighton-firmware"
 version = "0.1.0"
 dependencies = [
  "brighton-compression",
+ "brighton-crypto",
 ]
 
 [[package]]

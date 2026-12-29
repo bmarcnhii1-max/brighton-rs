@@ -68,7 +68,9 @@ Done so far: `FirmwareParsingError`, `AppleLZSS` + `Adler32`,
 regions with aliases), `DeviceTreePatcher` (clock placeholders, pram, NVRAM
 image, RAMDisk, debugging, panel/dot-pitch/display-scale/VRAM, iPad identity,
 no-effaceable-storage, network UART, IOP hiding, S5L8922 devices).
-Remaining: IMG3/decryption/boot logo, HFS+/UDIF/decmpfs, IPA/bootstrap resources.
+Also done: `IMG3Container`, `FirmwareDecryption` (AES-256-CBC),
+`ReferenceFirmwareKeys`, `BrightonBootLogo` (iBootIm decode + screen centering).
+Remaining: HFS+/UDIF/decmpfs, IPA/bootstrap resources.
 - parsing: `ZipArchiveReader`, `FirmwareParsingError`.
 - boot: `AppleLZSS`, `DeviceTreeMemoryMap`, `DeviceTreePatcher`,
   `FirmwareDecryption`, `IMG3Container`, `ReferenceFirmwareKeys`,
