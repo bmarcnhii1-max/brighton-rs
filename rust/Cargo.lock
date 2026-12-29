@@ -10,6 +10,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brighton-cpu"
+version = "0.1.0"
+dependencies = [
+ "brighton-memory",
+ "brighton-mmu",
+]
+
+[[package]]
+name = "brighton-cpu-dbt"
+version = "0.1.0"
+
+[[package]]
 name = "brighton-crypto"
 version = "0.1.0"
 

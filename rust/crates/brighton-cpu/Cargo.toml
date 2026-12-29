@@ -1,0 +1,9 @@
+[package]
+name = "brighton-cpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brighton-memory = { path = "../brighton-memory" }
+brighton-mmu = { path = "../brighton-mmu" }
