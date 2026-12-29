@@ -3,6 +3,7 @@
 
 pub mod device;
 pub mod display;
+pub mod frame;
 pub mod gl;
 
 pub use device::{BrightonDevice, BrightonFirmware, BrightonSoC};

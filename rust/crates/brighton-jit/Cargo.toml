@@ -1,0 +1,5 @@
+[package]
+name = "brighton-jit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
