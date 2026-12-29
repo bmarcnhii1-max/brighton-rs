@@ -10,6 +10,7 @@ pub mod dt_patch;
 mod error;
 pub mod hfs;
 pub mod hfs_journal;
+pub mod host_files;
 pub mod hfs_volume;
 pub mod hfs_writer;
 pub mod img3;
