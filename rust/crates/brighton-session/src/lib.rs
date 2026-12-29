@@ -1,0 +1,48 @@
+//! Session layer ported from `engine/session/*.swift` and the C session ABI
+//! from `core/session/brighton_session.h`.
+//!
+//! The emulation loop is synchronous and single-threaded (the CPU, platform
+//! devices and hooks use `Rc`/`RefCell`); host-side networking, GL and
+//! emulation-thread scheduling are trait boundaries so the crate builds and
+//! tests on Windows x64 without a guest disk, GPU or native network library.
+
+pub mod disk_runtime;
+pub mod host_network;
+pub mod network_link;
+pub mod runtime;
+pub mod session;
+pub mod wifi_bridge;
+pub mod work_timing;
+
+pub use disk_runtime::{
+    BrightonDiskCommands, CrashLog, DiskRuntimeError, BRIGHTON_DISK_JOB_LIMIT,
+};
+pub use host_network::BrightonHostNetwork;
+pub use network_link::{
+    BrightonNetworkError, BrightonNetworkLink, BrightonNetStatistics, MemoryNetworkBackend,
+    NetworkBackend,
+};
+pub use runtime::{
+    brighton_disk_apps, brighton_disk_apply, brighton_ios_cydia_install, brighton_ios_prepare,
+    brighton_ios_prepare_for_device, brighton_ios_prepare_with_options, brighton_ios_resize,
+    brighton_ios_wifi_install, brighton_session_acceleration, brighton_session_audio,
+    brighton_session_boot_screen, brighton_session_create,
+    brighton_session_create_with_memory, brighton_session_destroy, brighton_session_display_size,
+    brighton_session_error, brighton_session_forward, brighton_session_frame,
+    brighton_session_input, brighton_session_launches, brighton_session_messages,
+    brighton_session_orientation, brighton_session_panel_lit, brighton_session_set_frame_rate,
+    brighton_session_snapshot, brighton_session_start, brighton_session_statistic_names,
+    brighton_session_statistics, brighton_session_stop, brighton_session_tables,
+    brighton_session_vibration, brighton_session_wait_audio, brighton_session_wifi_reply,
+    brighton_session_wifi_request, brighton_set_diagnostics, brighton_set_gl_backend,
+    BRIGHTON_FORWARD_LAN, BRIGHTON_IOS_HALTED, BRIGHTON_IOS_PANICKED, BRIGHTON_IOS_RESTARTING,
+    BRIGHTON_IOS_RUNNING, BRIGHTON_IOS_SHUT_DOWN, BRIGHTON_IOS_STOPPED, BRIGHTON_SESSION_ARGUMENT,
+    BRIGHTON_SESSION_CAPACITY, BRIGHTON_SESSION_NETWORK, BRIGHTON_SESSION_OK,
+    BRIGHTON_SESSION_STALE, BRIGHTON_SESSION_STATE, BRIGHTON_SESSION_STORAGE,
+};
+pub use session::{
+    collecting_data, host_uptime_nanoseconds, set_collecting_data, set_unpaced, unpaced, Button,
+    EmulationSession, SessionError, SessionOptions, Snapshot, State, Statistic, StopResult,
+};
+pub use wifi_bridge::{BrightonWiFiBridge, BRIDGE_SIZE};
+pub use work_timing::BrightonWorkTiming;

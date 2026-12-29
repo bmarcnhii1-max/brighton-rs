@@ -1,0 +1,22 @@
+[package]
+name = "brighton-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brighton-memory = { path = "../brighton-memory" }
+brighton-mmu = { path = "../brighton-mmu" }
+brighton-interrupts = { path = "../brighton-interrupts" }
+brighton-timers = { path = "../brighton-timers" }
+brighton-input = { path = "../brighton-input" }
+brighton-crypto = { path = "../brighton-crypto" }
+brighton-compression = { path = "../brighton-compression" }
+brighton-firmware = { path = "../brighton-firmware" }
+brighton-platform = { path = "../brighton-platform" }
+brighton-display = { path = "../brighton-display" }
+brighton-hooks = { path = "../brighton-hooks" }
+brighton-cpu = { path = "../brighton-cpu" }
+brighton-cpu-dbt = { path = "../brighton-cpu-dbt" }
+brighton-boot = { path = "../brighton-boot" }
+brighton-host = { path = "../brighton-host" }

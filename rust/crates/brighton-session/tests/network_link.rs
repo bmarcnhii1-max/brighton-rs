@@ -1,0 +1,107 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use brighton_platform::SerialLink;
+use brighton_session::{
+    BrightonNetworkError, BrightonNetworkLink, MemoryNetworkBackend, NetworkBackend,
+};
+
+struct WakingBackend {
+    inner: MemoryNetworkBackend,
+    wake: Option<Box<dyn FnMut()>>,
+}
+
+impl NetworkBackend for WakingBackend {
+    fn write(&mut self, bytes: &[u8]) -> usize {
+        self.inner.write(bytes)
+    }
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        if buffer.is_empty() {
+            0
+        } else if let Some(wake) = self.wake.as_mut() {
+            wake();
+            let count = self.inner.read(buffer);
+            count
+        } else {
+            self.inner.read(buffer)
+        }
+    }
+    fn open_forward(
+        &mut self,
+        host_port: u16,
+        ios_port: u16,
+        lan: bool,
+    ) -> Result<u16, BrightonNetworkError> {
+        self.inner.open_forward(host_port, ios_port, lan)
+    }
+    fn statistics(&self) -> brighton_session::BrightonNetStatistics {
+        self.inner.statistics()
+    }
+    fn set_wake(&mut self, wake: Box<dyn FnMut()>) {
+        self.wake = Some(wake);
+    }
+}
+
+#[test]
+fn memory_backend_round_trips_bytes_and_forwards() {
+    let backend = MemoryNetworkBackend::new();
+    let mut link = BrightonNetworkLink::with_backend(Box::new(backend), || {});
+    assert_eq!(link.transmit(b"hello"), 5);
+    assert_eq!(link.statistics().packets_from_ios, 1);
+    assert_eq!(link.receive(&mut [0u8; 4]), 0);
+    let mut incoming = [0u8; 8];
+    let mut backend = MemoryNetworkBackend::new();
+    backend.push_incoming(b"abcdef");
+    let mut link2 = BrightonNetworkLink::with_backend(Box::new(backend), || {});
+    assert_eq!(link2.receive(&mut incoming), 6);
+    assert_eq!(&incoming[..6], b"abcdef");
+    assert_eq!(link2.receive(&mut incoming), 0);
+    assert_eq!(link2.open_forward(0, 22, false).unwrap(), 40_001);
+    assert_eq!(link2.open_forward(2222, 22, true).unwrap(), 2222);
+    assert_eq!(link2.open_forward(0, 80, false).unwrap(), 40_002);
+    assert_eq!(link2.open_forward(0, 443, false).unwrap(), 40_003);
+    assert!(matches!(
+        link2.open_forward(0, 22, false),
+        Err(BrightonNetworkError::Forward { status: -2, .. })
+    ));
+}
+
+#[test]
+fn serial_link_trait_and_wake_callback_work() {
+    let woke = Rc::new(Cell::new(0u32));
+    let wake_counter = woke.clone();
+    let backend = WakingBackend {
+        inner: MemoryNetworkBackend::new(),
+        wake: None,
+    };
+    let mut link = BrightonNetworkLink::new(backend, move || {
+        wake_counter.set(wake_counter.get() + 1);
+    });
+    let transmitted = SerialLink::transmit(&mut link, b"slip");
+    assert_eq!(transmitted, 4);
+    let mut buffer = [0u8; 8];
+    assert_eq!(SerialLink::receive(&mut link, &mut buffer), 0);
+    assert_eq!(woke.get(), 1);
+    assert_eq!(link.statistics().packets_to_ios, 0);
+    assert_eq!(link.open_forward(0, 22, false).unwrap(), 40_001);
+}
+
+#[test]
+fn network_error_messages_match_swift() {
+    assert_eq!(
+        BrightonNetworkError::Unavailable {
+            status: -1,
+            reason: "no".to_owned()
+        }
+        .to_string(),
+        "ios network unavailable (-1): no"
+    );
+    assert_eq!(
+        BrightonNetworkError::Forward {
+            status: -2,
+            reason: "busy".to_owned()
+        }
+        .to_string(),
+        "ios port forward failed (-2): busy"
+    );
+}
