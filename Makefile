@@ -1,11 +1,12 @@
 BRIGHTON_SWIFT ?= swift
+BRIGHTON_ENGINE ?= swift
 BRIGHTON_JOBS ?= 4
 BRIGHTON_HOST_CC ?= $(shell dirname "$$(readlink -f "$$(command -v $(BRIGHTON_SWIFT))")")/clang
 BRIGHTON_HOST_LDFLAGS ?= -fuse-ld=lld
 # gold assigns local version indices to exported swift session symbols
 BRIGHTON_HOST_LINKER ?= lld
 
-.PHONY: ios-gl-texture-shadow-test ios-gl-count rust ios-ctl-test pvrtc-test ios-gl-format-test stats-test test net-test core abi-test ios-gl-test ios-gl-host-library ios-gl-memory-test ios-gl-dispatch-test ios-gl-driver-test ios-gl-bench ios-gl-stream-test ios-gl-shadow-test android
+.PHONY: ios-gl-texture-shadow-test ios-gl-count rust ios-ctl-test pvrtc-test ios-gl-format-test stats-test test net-test core core-rust desktop-rust abi-test ios-gl-test ios-gl-host-library ios-gl-memory-test ios-gl-dispatch-test ios-gl-driver-test ios-gl-bench ios-gl-stream-test ios-gl-shadow-test android
 
 BRIGHTON_NET_SOURCES = $(wildcard core/net/*.c core/net/lwip/src/core/*.c core/net/lwip/src/core/ipv4/*.c)
 
@@ -23,6 +24,17 @@ test: rust net-test ios-ctl-test pvrtc-test ios-gl-format-test stats-test thread
 core: rust
 	$(BRIGHTON_SWIFT) build --build-system native --configuration release \
 	    --product BrightonCore --jobs $(BRIGHTON_JOBS) -Xswiftc -use-ld=$(BRIGHTON_HOST_LINKER)
+
+# pure-rust engine library (brighton-core) staged under build/rust/host/
+core-rust:
+	bash ./scripts/build_core_rust.sh host
+
+desktop-rust: core-rust
+	@mkdir -p build/rust/host
+	$(BRIGHTON_HOST_CC) -std=c99 -O2 -Wall -Wextra -Iapp/native -Icore/session -Icore/display \
+	    tools/desktop/main.c core/display/brighton_frame.c $(BRIGHTON_GL_SOURCES) \
+	    $(BRIGHTON_GPU_LIBS) $(BRIGHTON_HOST_LDFLAGS) build/rust/host/libbrighton_core.a \
+	    -lpthread -ldl -lm -o build/rust/host/brighton-desktop
 
 .PHONY: thread-test
 thread-test:
@@ -69,11 +81,16 @@ BRIGHTON_GPU_LIBS ?= -lEGL -lGLESv2 -lpthread -lm
 BRIGHTON_GL_SOURCES = $(addprefix app/native/,brighton_egl.c brighton_stats.c brighton_ios_gl.c brighton_ios_gl_transfer.c brighton_ios_gl_extra.c brighton_ios_gl_format.c brighton_pvrtc.c brighton_ios_gl_fixed.c brighton_ios_gl_fixed_program.c)
 
 .PHONY: desktop frame-test
+ifeq ($(BRIGHTON_ENGINE),rust)
+# brighton-desktop links the pure-rust core; the swift cli tools still use ios-prep
+desktop: desktop-rust
+else
 desktop: core ios-prep
 	@set -eu; bin_dir="$$($(BRIGHTON_SWIFT) build --build-system native --configuration release --show-bin-path)"; \
 	    $(BRIGHTON_HOST_CC) -std=c99 -O2 -Wall -Wextra -Iapp/native -Icore/session -Icore/display \
 	    tools/desktop/main.c core/display/brighton_frame.c $(BRIGHTON_GL_SOURCES) $(BRIGHTON_GPU_LIBS) $(BRIGHTON_HOST_LDFLAGS) \
 	    -L"$$bin_dir" -lBrightonCore -Wl,-rpath,'$$ORIGIN' -o "$$bin_dir/brighton-desktop"
+endif
 
 frame-test:
 	@mkdir -p .build/app-tests

@@ -144,7 +144,14 @@ Host A64 execution and C-FFI backend are trait boundaries.
 - Optional: reuse the Bluetooth HID work from the `main` branch in Rust
   (unfinished there; independent of 2.0).
 
-### Wave 7 — cutover
+### Wave 7 — cutover — build system ready, live verification pending
+
+Added: `brighton-core` cdylib/staticlib (36/36 C ABI symbols, session_abi.c
+passes on Windows MSVC and Linux gcc), `brighton-jit` + `brighton-display::frame`,
+`build.py --engine rust/--desktop-only`, `scripts/build_core_rust.{ps1,sh}`,
+Makefile `core-rust`/`desktop-rust`, `docs/rust-cutover.md`. Remaining:
+threaded session start, DBT wiring into session, live guest boot on Rust engine,
+Swift engine removal.
 - `brighton-core` cdylib/staticlib built by `cargo`, exports the unchanged
   session header.
 - Switch `build.py`, `Makefile`, `scripts/build_rust.sh`, CI workflows and

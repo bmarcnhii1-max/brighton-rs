@@ -7,7 +7,7 @@ from pathlib import Path
 
 REDIST = {"vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"}
 RUNTIME = re.compile(
-    r"(?:libegl|libglesv2|swift[a-z0-9_]*|foundation[a-z0-9_]*|_foundationicu|"
+    r"(?:libegl|libglesv2|brighton_core|swift[a-z0-9_]*|foundation[a-z0-9_]*|_foundationicu|"
     r"blocksruntime|dispatch|zlib1?)\.dll", re.ASCII | re.IGNORECASE)
 
 
