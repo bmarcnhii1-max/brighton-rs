@@ -2,6 +2,9 @@
 //! needed by the journal, decmpfs and code-signature modules).
 
 use std::fmt;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 /// Random access to the bytes of a volume, by byte offset from its start.
 pub trait VolumeByteSource {
@@ -130,5 +133,37 @@ impl HFSPlusVolumeHeader {
 
     pub fn set_next_catalog_id(&mut self, value: u32) {
         put_be32(&mut self.bytes, 64, value);
+    }
+}
+
+/// A file read through standard I/O as a volume byte source.
+pub struct FileVolumeSource {
+    file: File,
+    pub size: u64,
+}
+
+impl FileVolumeSource {
+    pub fn open(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        let file = File::open(path)?;
+        let size = file.metadata()?.len();
+        Ok(Self { file, size })
+    }
+}
+
+impl VolumeByteSource for FileVolumeSource {
+    fn read_bytes(&mut self, count: usize, at: u64) -> Result<Vec<u8>, HFSPlusError> {
+        if at > self.size || count as u64 > self.size - at {
+            return Err(HFSPlusError::corrupt(format!(
+                "read past the end of the image at {at}"
+            )));
+        }
+        let mut bytes = vec![0u8; count];
+        self.file
+            .seek(SeekFrom::Start(at))
+            .map_err(|error| HFSPlusError::corrupt(error.to_string()))?;
+        self.file
+            .read_exact(&mut bytes)
+            .map_err(|error| HFSPlusError::corrupt(error.to_string()))?;
+        Ok(bytes)
     }
 }

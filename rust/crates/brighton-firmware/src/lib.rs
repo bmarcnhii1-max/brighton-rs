@@ -13,6 +13,7 @@ pub mod hfs_journal;
 pub mod img3;
 pub mod keys;
 mod lzss;
+pub mod udif;
 mod zip;
 
 pub use boot_logo::{BootLogoError, BootLogoImage};
