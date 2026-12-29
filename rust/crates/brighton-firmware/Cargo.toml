@@ -1,0 +1,8 @@
+[package]
+name = "brighton-firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brighton-compression = { path = "../brighton-compression" }

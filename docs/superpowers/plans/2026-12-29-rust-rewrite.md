@@ -60,7 +60,11 @@ GitHub's byte statistics; only vendored lwIP (~22%), guest-side `ios-tools` C
 - zlib inflate (replaces `core/compression/inflate.c`), Apple LZSS helper.
 - `brighton-crypto`: `brighton_aes_crypt`, `brighton_hash_*` equivalents.
 
-### Wave 3 — firmware & disk (~6.3k Swift lines, 44 files)
+### Wave 3 — firmware & disk (~6.3k Swift lines, 44 files) — in progress
+
+Done so far: `FirmwareParsingError`, `AppleLZSS` + `Adler32`,
+`ZipArchiveReader` (stored + deflate entries, central directory, ZIP64 rejection).
+Remaining: boot helpers, HFS+/UDIF/decmpfs, IPA/bootstrap resources.
 - parsing: `ZipArchiveReader`, `FirmwareParsingError`.
 - boot: `AppleLZSS`, `DeviceTreeMemoryMap`, `DeviceTreePatcher`,
   `FirmwareDecryption`, `IMG3Container`, `ReferenceFirmwareKeys`,
