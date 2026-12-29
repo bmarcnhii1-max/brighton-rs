@@ -3,6 +3,17 @@
 version = 4
 
 [[package]]
+name = "brighton-boot"
+version = "0.1.0"
+dependencies = [
+ "brighton-compression",
+ "brighton-crypto",
+ "brighton-firmware",
+ "brighton-hooks",
+ "brighton-memory",
+]
+
+[[package]]
 name = "brighton-compression"
 version = "0.1.0"
 dependencies = [
@@ -45,6 +56,10 @@ name = "brighton-hooks"
 version = "0.1.0"
 
 [[package]]
+name = "brighton-host"
+version = "0.1.0"
+
+[[package]]
 name = "brighton-input"
 version = "0.1.0"
 
@@ -71,6 +86,27 @@ dependencies = [
  "brighton-input",
  "brighton-interrupts",
  "brighton-memory",
+ "brighton-timers",
+]
+
+[[package]]
+name = "brighton-session"
+version = "0.1.0"
+dependencies = [
+ "brighton-boot",
+ "brighton-compression",
+ "brighton-cpu",
+ "brighton-cpu-dbt",
+ "brighton-crypto",
+ "brighton-display",
+ "brighton-firmware",
+ "brighton-hooks",
+ "brighton-host",
+ "brighton-input",
+ "brighton-interrupts",
+ "brighton-memory",
+ "brighton-mmu",
+ "brighton-platform",
  "brighton-timers",
 ]
 
