@@ -119,7 +119,13 @@ memory are trait boundaries.
 - `brighton-gl`: GLES dispatch and state, IOS3 slots, firmware, memory, surface
   hash; host GL backend stays the native EGL/GLES library (C++/ANGLE).
 
-### Wave 5 — CPU & JIT (~16k Swift lines + existing 5.7k Rust)
+### Wave 5 — CPU & JIT (~16k Swift lines + existing 5.7k Rust) — done
+
+Ported as `brighton-cpu` (ARMv7 decoders/instructions/ALU/CPSR/CP15/MMU/
+VFP/NEON/media/CPU, 389 tests) and `brighton-cpu-dbt` (A64 assembler,
+ARM/Thumb/Media/Vector translators, BlockEmitter, DBTEngine, JIT memory,
+RustBlockTranslator, TranslatedBlock, TranslationQueue, TLB refill, 57 tests).
+Host A64 execution and C-FFI backend are trait boundaries.
 - ARM/Thumb decoders, ALU, shifter, CPSR/registers, NEON, VFP, media, CP15,
   instruction cache, ARMv7MMU, ARMv7CPU interpreter.
 - DBT translators: A64Assembler, ARM/Thumb/Media/Vector translators,
