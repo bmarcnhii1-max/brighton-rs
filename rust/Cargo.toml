@@ -10,6 +10,9 @@ members = [
     "crates/brighton-crypto",
     "crates/brighton-compression",
     "crates/brighton-firmware",
+    "crates/brighton-platform",
+    "crates/brighton-display",
+    "crates/brighton-hooks",
 ]
 
 [workspace.package]

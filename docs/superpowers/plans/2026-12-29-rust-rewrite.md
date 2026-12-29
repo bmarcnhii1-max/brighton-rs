@@ -103,7 +103,12 @@ Also done: binary plist + XML plist parser/writer, `RootFilesystemBuilder` and
   `BrightonSSHBootstrap`.
 - tests: all `tests/swift/boot/*` and `tests/swift/firmware/*`.
 
-### Wave 4 — platform devices, display, gl, hooks (~6.5k Swift lines)
+### Wave 4 — platform devices, display, gl, hooks (~6.5k Swift lines) — done
+
+Ported as `brighton-platform` (21 devices + traits, 83 tests),
+`brighton-display` (scanout/framebuffer + GL dispatch/slots/memory/surface hash,
+29 tests) and `brighton-hooks` (13 hook modules, 42 tests). Host GL/CPU/guest
+memory are trait boundaries.
 - `brighton-platform`: S5L8930X platform + UART, GPIO, I2C, SPI, PMU/power,
   DART, DSIM, CDMA, SWI, SHA1, IOP, CLCD, scaler, audio, accelerometer,
   multitouch, S5L8922 family.

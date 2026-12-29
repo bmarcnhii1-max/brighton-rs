@@ -1,0 +1,12 @@
+[package]
+name = "brighton-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brighton-memory = { path = "../brighton-memory" }
+brighton-interrupts = { path = "../brighton-interrupts" }
+brighton-timers = { path = "../brighton-timers" }
+brighton-input = { path = "../brighton-input" }
+brighton-crypto = { path = "../brighton-crypto" }

@@ -14,12 +14,23 @@ name = "brighton-crypto"
 version = "0.1.0"
 
 [[package]]
+name = "brighton-display"
+version = "0.1.0"
+dependencies = [
+ "brighton-memory",
+]
+
+[[package]]
 name = "brighton-firmware"
 version = "0.1.0"
 dependencies = [
  "brighton-compression",
  "brighton-crypto",
 ]
+
+[[package]]
+name = "brighton-hooks"
+version = "0.1.0"
 
 [[package]]
 name = "brighton-input"
@@ -39,6 +50,17 @@ version = "0.1.0"
 [[package]]
 name = "brighton-mmu"
 version = "0.1.0"
+
+[[package]]
+name = "brighton-platform"
+version = "0.1.0"
+dependencies = [
+ "brighton-crypto",
+ "brighton-input",
+ "brighton-interrupts",
+ "brighton-memory",
+ "brighton-timers",
+]
 
 [[package]]
 name = "brighton-shared"
