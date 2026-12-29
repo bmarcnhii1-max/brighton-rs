@@ -4,6 +4,7 @@ build/
 __pycache__/
 .swiftpm/
 core/rust/target/
+rust/target/
 *.ipsw
 .reference-firmware/
 .signing/

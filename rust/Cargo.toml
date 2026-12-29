@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/brighton-shared",
+    "crates/brighton-memory",
+    "crates/brighton-mmu",
+    "crates/brighton-interrupts",
+    "crates/brighton-timers",
+    "crates/brighton-input",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+brighton-memory = { path = "crates/brighton-memory" }
