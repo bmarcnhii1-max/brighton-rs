@@ -60,7 +60,7 @@ GitHub's byte statistics; only vendored lwIP (~22%), guest-side `ios-tools` C
 - zlib inflate (replaces `core/compression/inflate.c`), Apple LZSS helper.
 - `brighton-crypto`: `brighton_aes_crypt`, `brighton_hash_*` equivalents.
 
-### Wave 3 — firmware & disk (~6.3k Swift lines, 44 files) — in progress
+### Wave 3 — firmware & disk (~6.3k Swift lines, 44 files) — done
 
 Done so far: `FirmwareParsingError`, `AppleLZSS` + `Adler32`,
 `ZipArchiveReader` (stored + deflate entries, central directory, ZIP64 rejection),
@@ -82,9 +82,12 @@ header/alternate header, journal info block, progress).
 Also done: resource payloads extracted mechanically from the Swift resource
 files into `resources/*.bin` + `resources.rs` (`include_bytes!`), 12 enums /
 18 payloads (apt, ctl, keys, ssh, trust, ios3).
-Remaining: IPAInstaller/RootFilesystemBuilder/BrightonDiskEditor and the
-bootstrap logic (Cydia/Apt/Ctl/Keys/SSH/Trust/Apps/TimeZone/UIKitArtwork/
-HostFiles/DiskOptions/IOS5Network/BrightonIOSPreparation).
+Also done: binary plist + XML plist parser/writer, `RootFilesystemBuilder` and
+`RootFilesystemRecipe`, `IPAInstaller`, `BrightonDiskEditor`, `BrightonCydiaBootstrap`,
+`BrightonApps`, `BrightonApplicationRegistration`, `BrightonDiskOptions`,
+`BrightonTimeZone`, `UIKitArtwork`, `BrightonIOS5Network`, `BrightonAptMethods`,
+`BrightonCtlBootstrap`/`KeysBootstrap`/`SSHBootstrap`, `BrightonIOS3Resources`,
+`BrightonIOSPreparation`, `BrightonInflate`. Wave 3 complete.
 - parsing: `ZipArchiveReader`, `FirmwareParsingError`.
 - boot: `AppleLZSS`, `DeviceTreeMemoryMap`, `DeviceTreePatcher`,
   `FirmwareDecryption`, `IMG3Container`, `ReferenceFirmwareKeys`,

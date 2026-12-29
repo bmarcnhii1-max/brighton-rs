@@ -44,6 +44,14 @@ pub struct RootFilesystemBuilder {
     journal_files: Option<(u32, u32)>,
 }
 
+struct ClosedVolumeSource;
+
+impl crate::hfs::VolumeByteSource for ClosedVolumeSource {
+    fn read_bytes(&mut self, _count: usize, _at: u64) -> Result<Vec<u8>, HFSPlusError> {
+        Err(HFSPlusError::corrupt("volume source closed"))
+    }
+}
+
 impl RootFilesystemBuilder {
     pub fn new(mut volume: HFSPlusVolume) -> Result<Self, HFSPlusError> {
         let records = volume.catalog_records()?;
@@ -80,6 +88,12 @@ impl RootFilesystemBuilder {
     /// Access to the underlying source volume.
     pub fn volume(&self) -> &HFSPlusVolume {
         &self.volume
+    }
+
+    /// Drops the underlying host file handle so the disk can be replaced on
+    /// Windows while keeping the in-memory catalog state.
+    pub fn release_volume_source(&mut self) {
+        self.volume.source = Box::new(ClosedVolumeSource);
     }
 
     pub fn file_count(&self) -> usize {
