@@ -13,7 +13,28 @@ use std::fmt;
 
 use brighton_firmware::boot_logo::{self, BootLogoImage};
 use brighton_firmware::{dt_map, dt_patch};
-use brighton_memory::{FlatPhysicalMemory, MemoryAccessError, MemoryBus, SegmentedMemoryBus};
+use brighton_memory::{
+    FlatPhysicalMemory, MemoryAccessError, MemoryBus, SegmentedMemoryBus,
+    SharedSegmentedMemoryBus,
+};
+
+/// Physical memory bus that can still accept plain-storage regions while the
+/// kernel is being laid out.
+pub trait BootstrapMemory: MemoryBus {
+    fn add_region(&mut self, region: Box<dyn MemoryBus>);
+}
+
+impl BootstrapMemory for SegmentedMemoryBus {
+    fn add_region(&mut self, region: Box<dyn MemoryBus>) {
+        SegmentedMemoryBus::add_region(self, region);
+    }
+}
+
+impl BootstrapMemory for SharedSegmentedMemoryBus {
+    fn add_region(&mut self, region: Box<dyn MemoryBus>) {
+        SharedSegmentedMemoryBus::add_region(self, region);
+    }
+}
 
 use crate::boot_args::{BootArgsBuilder, BootVideoInfo};
 use crate::device::{BrightonDevice, SoC};
@@ -149,10 +170,10 @@ impl KernelBootstrap {
     ///   region below `topOfKernelData`, so the kernel never hands its pages
     ///   out, and recorded in `/chosen/memory-map`. The caller loads the
     ///   image at `Prepared.ram_disk_address`.
-    pub fn prepare<F>(
+    pub fn prepare<F, B>(
         mach_o: &[u8],
         device_tree: Option<&[u8]>,
-        bus: &mut SegmentedMemoryBus,
+        bus: &mut B,
         ram_disk_size: Option<i64>,
         boot_arguments: Option<&str>,
         boot_logo: Option<&BootLogoImage>,
@@ -162,6 +183,7 @@ impl KernelBootstrap {
     ) -> Result<Prepared, BootstrapError>
     where
         F: FnMut(FlatPhysicalMemory) -> Box<dyn MemoryBus>,
+        B: BootstrapMemory + ?Sized,
     {
         IOSMemoryLayout::validate_ram_size(ram_bytes as i64, device.kernel_virtual_base())?;
         if let Some(ram_disk_size) = ram_disk_size {
@@ -384,8 +406,8 @@ impl KernelBootstrap {
     /// [10:0]) minus its start (`+0x5050`). Without it, every framebuffer
     /// reported a 0x0 display, and CoreAnimation, clipping every frame to
     /// that, never drew anything.
-    fn leave_display_controller_running(
-        bus: &mut SegmentedMemoryBus,
+    fn leave_display_controller_running<B: MemoryBus + ?Sized>(
+        bus: &mut B,
         framebuffer_address: u32,
         device: &BrightonDevice,
     ) -> Result<(), MemoryAccessError> {

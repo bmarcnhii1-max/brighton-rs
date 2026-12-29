@@ -164,6 +164,26 @@ impl MultitouchN1 {
         report
     }
 
+    /// One-line controller status used by the session diagnostics.
+    pub fn diagnostics(&self) -> String {
+        let mode = if self.mode == Mode::Firmware { "firmware" } else { "bootloader" };
+        let command = self
+            .last_packet
+            .iter()
+            .take(5)
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        format!(
+            "touch controller: {mode}, input {}, read {}, queued {}, reset {}, announced {}, answer {}, command {command}",
+            self.received_touches,
+            self.read_frames,
+            self.frames.len(),
+            self.resets,
+            self.announcing,
+            self.answer_pending,
+        )
+    }
+
     pub fn reports(&self) -> &HashMap<u8, Vec<u8>> {
         &self.reports
     }

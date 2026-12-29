@@ -2,18 +2,23 @@
 //! `engine/session/BrightonRuntime.swift`.
 //!
 //! The Rust session core is synchronous and single threaded because the CPU,
-//! platform devices and hooks use `Rc`/`RefCell`. All C entry points serialize
-//! on one global mutex; `brighton_session_start` runs the emulation loop on the
-//! calling thread to completion (a host that wants a background thread should
-//! call the Rust API on one). The GL host callback table is wrapped into the
-//! `BrightonGLBackend` trait boundary.
+//! platform devices and hooks use `Rc`/`RefCell`. `brighton_session_start`
+//! moves the session onto a dedicated emulation thread and returns at once;
+//! `stop`/`destroy` signal and join it. Every frontend entry point talks to
+//! the running session through the channel/atomic bridge (status, input,
+//! frame copies, diagnostic drains and control commands), serialized by one
+//! global mutex for control metadata only. The GL host callback table is
+//! wrapped into the `BrightonGLBackend` trait boundary.
 
 use std::ffi::{c_char, c_void};
 use std::fs;
 use std::io::Read;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::Mutex;
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use brighton_boot::block_disk::BrightonBlockDisk;
 use brighton_boot::device::BrightonDevice as BootDevice;
@@ -27,9 +32,11 @@ use brighton_firmware::keys::DeviceKind;
 use brighton_hooks::{BrightonDesktopLink, BrightonWiFiBridge};
 use brighton_input::{InputEvent, TouchPoint};
 
+use crate::bridge::{BridgeHandle, Command, DisplayInfo};
 use crate::disk_runtime::{BrightonDiskCommands, BRIGHTON_DISK_JOB_LIMIT};
 use crate::session::{
-    host_uptime_nanoseconds, set_collecting_data, EmulationSession, SessionOptions, State,
+    host_uptime_nanoseconds, set_collecting_data, EmulationSession, SessionOptions, Snapshot,
+    State, Statistic, StopResult,
 };
 
 pub const BRIGHTON_SESSION_OK: i32 = 0;
@@ -258,11 +265,15 @@ impl BrightonGLBackend for GlCallbacks {
     }
 }
 
-/// The session is only ever touched while the global runtime mutex is held,
-/// and `Rc`/`RefCell` state stays on that one thread at a time.
+/// Exclusive owner wrapper allowing the `Rc`/`RefCell` based session to be
+/// created on the frontend thread and then moved to the dedicated emulation
+/// thread (and back when the thread finishes). No other thread holds a handle
+/// to the session while it lives on the emulation thread; all cross-thread
+/// communication goes through `BridgeHandle`/`BridgeShared`.
 struct SendSession(EmulationSession);
 
-// SAFETY: every access to the wrapped session is serialized by `RUNTIME`.
+// SAFETY: the wrapped session is only ever accessed by its single owning
+// thread at a time; hand-off happens through the runtime mutex.
 unsafe impl Send for SendSession {}
 
 impl Deref for SendSession {
@@ -278,8 +289,25 @@ impl DerefMut for SendSession {
     }
 }
 
+struct RunningSession {
+    handle: Option<JoinHandle<SendSession>>,
+}
+
+enum SessionSlot {
+    Idle(SendSession),
+    Running(RunningSession),
+}
+
+struct SessionInfo {
+    width: i32,
+    height: i32,
+    frame_size: usize,
+}
+
 struct RuntimeState {
-    session: Option<SendSession>,
+    session: Option<SessionSlot>,
+    info: Option<SessionInfo>,
+    bridge: Option<BridgeHandle>,
     gl_backend: Option<GlCallbacks>,
     token: u64,
     generation: u64,
@@ -295,6 +323,8 @@ struct RuntimeState {
 
 const RUNTIME_INIT: RuntimeState = RuntimeState {
     session: None,
+    info: None,
+    bridge: None,
     gl_backend: None,
     token: 0,
     generation: 0,
@@ -307,6 +337,190 @@ const RUNTIME_INIT: RuntimeState = RuntimeState {
     launch_offset: 0,
     touch_diagnostics: String::new(),
 };
+
+impl RuntimeState {
+    fn snapshot(&self) -> Option<Snapshot> {
+        match self.session.as_ref()? {
+            SessionSlot::Idle(session) => Some(session.snapshot()),
+            SessionSlot::Running(_) => {
+                let status = self.bridge.as_ref()?.shared.status();
+                Some(Snapshot {
+                    state: status.state,
+                    retired_instructions: status.retired,
+                    virtual_time: status.virtual_time,
+                    touch_diagnostics: status.touch_diagnostics,
+                    jit_available: false,
+                })
+            }
+        }
+    }
+
+    fn storage_error(&self) -> Option<String> {
+        match self.session.as_ref() {
+            Some(SessionSlot::Idle(session)) => session.storage_flush_failure_description(),
+            Some(SessionSlot::Running(_)) => {
+                self.bridge.as_ref().and_then(|bridge| bridge.shared.status().storage_error)
+            }
+            None => None,
+        }
+    }
+
+    /// Joins the emulation thread if it already finished on its own.
+    fn reap_finished(&mut self) {
+        let finished = matches!(
+            self.session.as_ref(),
+            Some(SessionSlot::Running(running))
+                if running.handle.as_ref().map_or(true, |handle| handle.is_finished())
+        );
+        if !finished {
+            return;
+        }
+        if let Some(SessionSlot::Running(mut running)) = self.session.take() {
+            if let Some(handle) = running.handle.take() {
+                match handle.join() {
+                    Ok(session) => self.session = Some(SessionSlot::Idle(session)),
+                    Err(_) => {
+                        if let Some(bridge) = &self.bridge {
+                            bridge.shared.mark_panicked("emulation thread panicked");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stops and joins a still-running thread, leaving the session idle.
+    fn force_idle(&mut self) {
+        self.reap_finished();
+        if matches!(self.session.as_ref(), Some(SessionSlot::Running(_))) {
+            if let Some(bridge) = &self.bridge {
+                bridge.request_stop();
+            }
+            if let Some(SessionSlot::Running(mut running)) = self.session.take() {
+                if let Some(handle) = running.handle.take() {
+                    match handle.join() {
+                        Ok(session) => self.session = Some(SessionSlot::Idle(session)),
+                        Err(_) => {
+                            if let Some(bridge) = &self.bridge {
+                                bridge.shared.mark_panicked("emulation thread panicked");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn stop_and_join(&mut self) -> Result<StopResult, i32> {
+        self.reap_finished();
+        let Some(slot) = self.session.take() else {
+            return Err(BRIGHTON_SESSION_STALE);
+        };
+        match slot {
+            SessionSlot::Idle(mut session) => {
+                let result = session.0.stop();
+                self.session = Some(SessionSlot::Idle(session));
+                Ok(result)
+            }
+            SessionSlot::Running(mut running) => {
+                if let Some(bridge) = &self.bridge {
+                    bridge.request_stop();
+                }
+                let joined = running.handle.take().map(|handle| handle.join());
+                match joined {
+                    Some(Ok(mut session)) => {
+                        let result = session.0.stop();
+                        self.session = Some(SessionSlot::Idle(session));
+                        Ok(result)
+                    }
+                    _ => {
+                        if let Some(bridge) = &self.bridge {
+                            bridge.shared.mark_panicked("emulation thread panicked");
+                        }
+                        Err(BRIGHTON_SESSION_STATE)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends a command to a running emulation thread and waits for its reply.
+    /// Returns `Err(())` when the session is idle/finished or the thread did
+    /// not answer in time; the caller then joins and uses the idle session.
+    fn running_request<T>(
+        &self,
+        make: impl FnOnce(mpsc::Sender<T>) -> Command,
+    ) -> Result<T, ()> {
+        let Some(SessionSlot::Running(running)) = self.session.as_ref() else {
+            return Err(());
+        };
+        if running.handle.as_ref().map_or(true, |handle| handle.is_finished()) {
+            return Err(());
+        }
+        let Some(bridge) = self.bridge.as_ref() else {
+            return Err(());
+        };
+        let (sender, receiver) = mpsc::channel();
+        let command = make(sender);
+        if bridge.shared.commands.send(command).is_err() {
+            return Err(());
+        }
+        bridge.signal();
+        match receiver.recv_timeout(Duration::from_millis(1_000)) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(()),
+        }
+    }
+
+    fn display_request(&mut self, frame: bool) -> Option<DisplayInfo> {
+        self.reap_finished();
+        let result = if frame {
+            self.running_request(|reply| Command::Frame { reply })
+        } else {
+            self.running_request(|reply| Command::DisplayState { reply })
+        };
+        match result {
+            Ok(info) => Some(info),
+            Err(()) => {
+                // Idle session, or a thread that need stopping: use it directly.
+                if matches!(self.session.as_ref(), Some(SessionSlot::Running(_))) {
+                    self.force_idle();
+                }
+                let SessionSlot::Idle(session) = self.session.as_mut()? else {
+                    return None;
+                };
+                if frame {
+                    let size = session.device.framebuffer_size() as usize;
+                    let mut buffer = vec![0u8; size];
+                    session.display.copy_current_frame(&mut buffer);
+                    if let Some(bridge) = &self.bridge {
+                        bridge.shared.set_frame(&buffer);
+                    }
+                }
+                Some(DisplayInfo {
+                    boot_screen: session.display.shows_boot_screen(),
+                    panel_lit: session.display.is_lit(),
+                })
+            }
+        }
+    }
+
+    fn statistics_snapshot(&mut self) -> Option<Vec<Statistic>> {
+        self.reap_finished();
+        match self.session.as_ref()? {
+            SessionSlot::Idle(session) => Some(session.0.statistics()),
+            SessionSlot::Running(_) => Some(self.bridge.as_ref()?.shared.statistics()),
+        }
+    }
+
+    fn tables_snapshot(&mut self) -> Option<String> {
+        self.reap_finished();
+        match self.session.as_ref()? {
+            SessionSlot::Idle(session) => Some(session.0.tables()),
+            SessionSlot::Running(_) => Some(self.bridge.as_ref()?.shared.tables()),
+        }
+    }
+}
 
 static RUNTIME: Mutex<RuntimeState> = Mutex::new(RUNTIME_INIT);
 
@@ -541,7 +755,13 @@ fn create_session_impl(
         .map_err(|error| error.to_string())?;
         state.generation = state.generation.wrapping_add(1);
         state.token = state.generation;
-        state.session = Some(SendSession(session));
+        state.info = Some(SessionInfo {
+            width: session.device.panel_width as i32,
+            height: session.device.panel_height as i32,
+            frame_size: session.device.framebuffer_size() as usize,
+        });
+        state.bridge = None;
+        state.session = Some(SessionSlot::Idle(SendSession(session)));
         state.messages.clear();
         state.message_offset = 0;
         state.launches.clear();
@@ -559,6 +779,27 @@ fn create_session_impl(
             0
         }
     }
+}
+
+fn emulation_thread_main(thread_session: SendSession) -> SendSession {
+    let SendSession(mut session) = thread_session;
+    let mut panic_message: Option<String> = None;
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        session.start();
+    }));
+    if let Err(payload) = outcome {
+        let message = if let Some(text) = payload.downcast_ref::<&str>() {
+            (*text).to_owned()
+        } else if let Some(text) = payload.downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "emulation thread panicked".to_owned()
+        };
+        session.mark_panicked(message.clone());
+        panic_message = Some(message);
+    }
+    session.finish_bridge(panic_message.as_deref());
+    SendSession(session)
 }
 
 fn check_token(state: &RuntimeState, token: u64) -> bool {
@@ -731,11 +972,40 @@ pub extern "C" fn brighton_session_start(token: u64) -> i32 {
     if state.started || state.sealed {
         return BRIGHTON_SESSION_STATE;
     }
-    if let Some(session) = state.session.as_mut() {
-        session.start();
-    }
+    let Some(SessionSlot::Idle(send_session)) = state.session.take() else {
+        return BRIGHTON_SESSION_STATE;
+    };
+    let mut session = send_session.0;
+    let bridge = session.attach_bridge();
+    let info = SessionInfo {
+        width: session.device.panel_width as i32,
+        height: session.device.panel_height as i32,
+        frame_size: session.device.framebuffer_size() as usize,
+    };
+    state.info = Some(info);
+    state.bridge = Some(bridge);
     state.started = true;
-    0
+    let thread_session = SendSession(session);
+    let spawn = std::thread::Builder::new()
+        .name("Brighton emulation".to_owned())
+        .stack_size(16 << 20)
+        .spawn(move || emulation_thread_main(thread_session));
+    match spawn {
+        Ok(handle) => {
+            state.session = Some(SessionSlot::Running(RunningSession {
+                handle: Some(handle),
+            }));
+            BRIGHTON_SESSION_OK
+        }
+        Err(_) => {
+            state.session = None;
+            state.bridge = None;
+            state.info = None;
+            state.started = false;
+            state.token = 0;
+            BRIGHTON_SESSION_STATE
+        }
+    }
 }
 
 /// # Safety
@@ -771,14 +1041,26 @@ pub unsafe extern "C" fn brighton_session_forward(
     if state.sealed {
         return BRIGHTON_SESSION_STATE;
     }
-    let result = match state.session.as_mut() {
-        Some(session) => session.open_forward(
-            host_port,
-            ios_port,
-            flags & BRIGHTON_FORWARD_LAN != 0,
-        ),
-        None => return BRIGHTON_SESSION_STALE,
-    };
+    state.reap_finished();
+    let lan = flags & BRIGHTON_FORWARD_LAN != 0;
+    let mut result = state.running_request(|reply| Command::Forward {
+        host_port,
+        ios_port,
+        lan,
+        reply,
+    });
+    if result.is_err() {
+        if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+            state.force_idle();
+        }
+        result = match state.session.as_mut() {
+            Some(SessionSlot::Idle(session)) => {
+                Ok(session.open_forward(host_port, ios_port, lan))
+            }
+            _ => return BRIGHTON_SESSION_STALE,
+        };
+    }
+    let result = result.unwrap();
     match result {
         Ok(port) => {
             // SAFETY: checked non-null above.
@@ -802,7 +1084,13 @@ pub extern "C" fn brighton_session_orientation(token: u64, turns: i32) -> i32 {
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    if let Some(session) = state.session.as_mut() {
+    state.reap_finished();
+    if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+        if state.running_request(|reply| Command::Orientation { turns, reply }).is_err() {
+            state.force_idle();
+        }
+    }
+    if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
         session.set_orientation(turns);
     }
     0
@@ -823,12 +1111,27 @@ pub extern "C" fn brighton_session_acceleration(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    if let Some(session) = state.session.as_mut() {
-        session.set_acceleration(
-            f64::from(x) / 1000.0,
-            f64::from(y) / 1000.0,
-            f64::from(z) / 1000.0,
-        );
+    state.reap_finished();
+    let (ax, ay, az) = (
+        f64::from(x) / 1000.0,
+        f64::from(y) / 1000.0,
+        f64::from(z) / 1000.0,
+    );
+    if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+        if state
+            .running_request(|reply| Command::Acceleration {
+                x: ax,
+                y: ay,
+                z: az,
+                reply,
+            })
+            .is_err()
+        {
+            state.force_idle();
+        }
+    }
+    if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
+        session.set_acceleration(ax, ay, az);
     }
     0
 }
@@ -843,7 +1146,11 @@ pub extern "C" fn brighton_session_set_frame_rate(token: u64, rate: i32) -> i32 
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    if let Some(session) = state.session.as_mut() {
+    state.reap_finished();
+    if let Some(bridge) = &state.bridge {
+        bridge.set_frame_rate(rate);
+    }
+    if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
         session.set_frame_rate(rate);
     }
     0
@@ -857,14 +1164,15 @@ pub extern "C" fn brighton_session_stop(token: u64) -> i32 {
         return BRIGHTON_SESSION_STALE;
     }
     state.sealed = true;
-    let Some(session) = state.session.as_mut() else {
-        return BRIGHTON_SESSION_STALE;
-    };
-    let result = session.stop();
-    if result.storage_flushed {
-        0
-    } else {
-        BRIGHTON_SESSION_STORAGE
+    match state.stop_and_join() {
+        Ok(result) => {
+            if result.storage_flushed {
+                0
+            } else {
+                BRIGHTON_SESSION_STORAGE
+            }
+        }
+        Err(code) => code,
     }
 }
 
@@ -876,14 +1184,16 @@ pub extern "C" fn brighton_session_destroy(token: u64) -> i32 {
         return BRIGHTON_SESSION_STALE;
     }
     state.sealed = true;
-    let flushed = match state.session.as_mut() {
-        Some(session) => session.stop().storage_flushed,
-        None => return BRIGHTON_SESSION_STALE,
+    let flushed = match state.stop_and_join() {
+        Ok(result) => result.storage_flushed,
+        Err(code) => return code,
     };
     if !flushed {
         return BRIGHTON_SESSION_STORAGE;
     }
     state.session = None;
+    state.info = None;
+    state.bridge = None;
     state.token = 0;
     0
 }
@@ -913,15 +1223,15 @@ pub unsafe extern "C" fn brighton_session_snapshot(
     if state_out.is_null() || retired.is_null() || virtual_time.is_null() || jit.is_null() {
         return BRIGHTON_SESSION_ARGUMENT;
     }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
+    state.reap_finished();
+    let Some(snapshot) = state.snapshot() else {
         return BRIGHTON_SESSION_STALE;
     };
-    let snapshot = session.snapshot();
     // SAFETY: all four output pointers are non-null.
     unsafe {
         *state_out = if state.started || state.sealed {
@@ -960,17 +1270,32 @@ pub unsafe extern "C" fn brighton_session_frame(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_mut() else {
+    let Some(info) = state.info.as_ref() else {
         return BRIGHTON_SESSION_STALE;
     };
-    let size = session.device.framebuffer_size() as usize;
+    let size = info.frame_size;
     if capacity < size {
         return BRIGHTON_SESSION_CAPACITY;
     }
+    state.reap_finished();
+    let running = matches!(state.session.as_ref(), Some(SessionSlot::Running(_)));
+    if running && !state.display_request(true).is_some() {
+        return BRIGHTON_SESSION_STALE;
+    }
     // SAFETY: pixels is non-null and has at least `size` writable bytes.
     let slice = unsafe { std::slice::from_raw_parts_mut(pixels, size) };
-    session.display.copy_current_frame(slice);
-    0
+    if let Some(bridge) = &state.bridge {
+        if bridge.shared.copy_frame_into(slice) {
+            return 0;
+        }
+    }
+    match state.session.as_mut() {
+        Some(SessionSlot::Idle(session)) => {
+            session.display.copy_current_frame(slice);
+            0
+        }
+        _ => BRIGHTON_SESSION_STALE,
+    }
 }
 
 /// # Safety
@@ -990,17 +1315,18 @@ pub unsafe extern "C" fn brighton_session_display_size(
     if width.is_null() || height.is_null() {
         return BRIGHTON_SESSION_ARGUMENT;
     }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
+    state.reap_finished();
+    let Some(info) = state.info.as_ref() else {
         return BRIGHTON_SESSION_STALE;
     };
     unsafe {
-        *width = session.device.panel_width as i32;
-        *height = session.device.panel_height as i32;
+        *width = info.width;
+        *height = info.height;
     }
     0
 }
@@ -1021,10 +1347,10 @@ pub unsafe extern "C" fn brighton_session_boot_screen(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_mut() else {
+    let Some(info) = state.display_request(false) else {
         return BRIGHTON_SESSION_STALE;
     };
-    *showing = i32::from(session.display.shows_boot_screen());
+    *showing = i32::from(info.boot_screen);
     0
 }
 
@@ -1041,8 +1367,8 @@ pub unsafe extern "C" fn brighton_session_panel_lit(token: u64, lit: *mut i32) -
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let panel = match state.session.as_mut() {
-        Some(session) => session.display.is_lit(),
+    let panel = match state.display_request(false) {
+        Some(info) => info.panel_lit,
         None => return BRIGHTON_SESSION_STALE,
     };
     if !panel {
@@ -1097,34 +1423,40 @@ pub unsafe extern "C" fn brighton_session_input(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let (panel_width, panel_height, running) = {
-        let Some(session) = state.session.as_ref() else {
-            return BRIGHTON_SESSION_STALE;
-        };
-        (
-            session.device.panel_width as f64,
-            session.device.panel_height as f64,
-            session.snapshot().state == State::Running,
-        )
+    state.reap_finished();
+    let Some(info) = state.info.as_ref() else {
+        return BRIGHTON_SESSION_STALE;
     };
+    let panel_width = info.width as f64;
+    let panel_height = info.height as f64;
     if let Some(point) = touched {
         if point.x >= panel_width || point.y >= panel_height {
             return BRIGHTON_SESSION_ARGUMENT;
         }
     }
+    let running = state
+        .snapshot()
+        .is_some_and(|snapshot| snapshot.state == State::Running);
     if !state.started || state.sealed || !running {
         return BRIGHTON_SESSION_STATE;
     }
-    if let Some(session) = state.session.as_mut() {
-        if matches!(event, InputEvent::PowerButton { pressed: true }) {
-            let now = host_uptime_nanoseconds();
-            let lit = session.display.is_lit();
-            state.blank_deadline = if lit && state.blank_deadline <= now {
-                now.wrapping_add(BLANK_NANOSECONDS)
-            } else {
-                0
-            };
+    if matches!(event, InputEvent::PowerButton { pressed: true }) {
+        let lit = state
+            .display_request(false)
+            .map(|info| info.panel_lit)
+            .unwrap_or(false);
+        let now = host_uptime_nanoseconds();
+        state.blank_deadline = if lit && state.blank_deadline <= now {
+            now.wrapping_add(BLANK_NANOSECONDS)
+        } else {
+            0
+        };
+    }
+    if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+        if let Some(bridge) = &state.bridge {
+            bridge.push_input(event);
         }
+    } else if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
         session.send(event);
     }
     0
@@ -1141,18 +1473,19 @@ pub unsafe extern "C" fn brighton_session_error(
     if runtime_message("", error, capacity) != 0 {
         return BRIGHTON_SESSION_ARGUMENT;
     }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
+    state.reap_finished();
+    let Some(snapshot) = state.snapshot() else {
         return BRIGHTON_SESSION_STALE;
     };
-    let message = if let Some(failure) = session.storage_flush_failure_description() {
+    let message = if let Some(failure) = state.storage_error() {
         failure
     } else {
-        match &session.snapshot().state {
+        match &snapshot.state {
             State::Panicked(reason) | State::Halted(reason) => reason.clone(),
             _ => String::new(),
         }
@@ -1178,15 +1511,25 @@ pub unsafe extern "C" fn brighton_session_messages(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
+    state.reap_finished();
+    if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+        if state.running_request(|reply| Command::DrainMessages { reply }).is_err() {
+            state.force_idle();
+        }
+    }
     if state.message_offset == state.messages.len() {
-        let (mut messages, touch) = {
-            let Some(session) = state.session.as_mut() else {
-                return BRIGHTON_SESSION_STALE;
-            };
-            let mut messages = session.new_diagnostics();
-            messages.push_str(&session.new_kernel_messages());
-            (messages, session.snapshot().touch_diagnostics)
+        let Some(snapshot) = state.snapshot() else {
+            return BRIGHTON_SESSION_STALE;
         };
+        let mut messages = String::new();
+        if let Some(bridge) = &state.bridge {
+            messages.push_str(&String::from_utf8_lossy(&bridge.shared.take_messages()));
+        }
+        if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
+            messages.push_str(&session.0.new_diagnostics());
+            messages.push_str(&session.0.new_kernel_messages());
+        }
+        let touch = snapshot.touch_diagnostics;
         if touch != state.touch_diagnostics {
             messages.push_str("\n[brighton] ");
             messages.push_str(&touch);
@@ -1223,15 +1566,14 @@ pub unsafe extern "C" fn brighton_session_statistics(
     if values.is_null() || count.is_null() || capacity == 0 || capacity > 1024 {
         return BRIGHTON_SESSION_ARGUMENT;
     }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
+    let Some(current) = state.statistics_snapshot() else {
         return BRIGHTON_SESSION_STALE;
     };
-    let current = session.statistics();
     let shown = capacity.min(current.len());
     // SAFETY: values has capacity >= shown slots.
     unsafe {
@@ -1260,16 +1602,16 @@ pub unsafe extern "C" fn brighton_session_statistic_names(
     }
     // SAFETY: buffer is non-null and capacity >= 1.
     unsafe { *buffer = 0; }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
+    let Some(current) = state.statistics_snapshot() else {
         return BRIGHTON_SESSION_STALE;
     };
     let mut text = String::new();
-    for statistic in session.statistics() {
+    for statistic in current {
         text.push_str(&format!(
             "{}\t{}\n",
             statistic.name,
@@ -1309,15 +1651,14 @@ pub unsafe extern "C" fn brighton_session_tables(
     }
     // SAFETY: buffer is non-null and capacity >= 1.
     unsafe { *buffer = 0; }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
+    let Some(text) = state.tables_snapshot() else {
         return BRIGHTON_SESSION_STALE;
     };
-    let text = session.tables();
     let bytes = text.as_bytes();
     // SAFETY: length is non-null.
     unsafe { *length = bytes.len(); }
@@ -1351,12 +1692,24 @@ pub unsafe extern "C" fn brighton_session_launches(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
+    state.reap_finished();
+    if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+        if state.running_request(|reply| Command::DrainMessages { reply }).is_err() {
+            state.force_idle();
+        }
+    }
     if state.launch_offset == state.launches.len() {
-        let launches = match state.session.as_mut() {
-            Some(session) => session.new_launches(),
-            None => return BRIGHTON_SESSION_STALE,
-        };
-        state.launches = launches.into_bytes();
+        if state.session.is_none() {
+            return BRIGHTON_SESSION_STALE;
+        }
+        let mut launches = Vec::new();
+        if let Some(bridge) = &state.bridge {
+            launches.extend_from_slice(&bridge.shared.take_launches());
+        }
+        if let Some(SessionSlot::Idle(session)) = state.session.as_mut() {
+            launches.extend_from_slice(session.0.new_launches().as_bytes());
+        }
+        state.launches = launches;
         state.launch_offset = 0;
     }
     let count = (capacity - 1).min(state.launches.len() - state.launch_offset);
@@ -1393,10 +1746,24 @@ pub unsafe extern "C" fn brighton_session_vibration(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_mut() else {
-        return BRIGHTON_SESSION_STALE;
+    state.reap_finished();
+    let request = if let Some(bridge) = &state.bridge {
+        let mut queue = bridge
+            .vibrations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if queue.is_empty() {
+            None
+        } else {
+            Some(queue.remove(0))
+        }
+    } else {
+        match state.session.as_mut() {
+            Some(SessionSlot::Idle(session)) => session.next_vibration(),
+            _ => return BRIGHTON_SESSION_STALE,
+        }
     };
-    let Some(request) = session.next_vibration() else {
+    let Some(request) = request else {
         return 0;
     };
     let length = request.durations.len().min(request.amplitudes.len()).min(32);
@@ -1440,17 +1807,23 @@ pub unsafe extern "C" fn brighton_session_audio(
     {
         return BRIGHTON_SESSION_ARGUMENT;
     }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
-        return BRIGHTON_SESSION_STALE;
+    state.reap_finished();
+    let audio = if let Some(bridge) = &state.bridge {
+        bridge.audio.clone()
+    } else {
+        match state.session.as_mut() {
+            Some(SessionSlot::Idle(session)) => session.0.audio.clone(),
+            _ => return BRIGHTON_SESSION_STALE,
+        }
     };
     // SAFETY: samples has capacity floats.
     let slice = unsafe { std::slice::from_raw_parts_mut(samples, capacity) };
-    let result = session.audio.read(slice);
+    let result = audio.read(slice);
     unsafe {
         *rate = result.rate;
         *count = result.count as i32;
@@ -1465,14 +1838,19 @@ pub extern "C" fn brighton_session_wait_audio(token: u64, milliseconds: i32) -> 
         return BRIGHTON_SESSION_ARGUMENT;
     }
     let audio = {
-        let guard = lock_runtime();
-        let state = &*guard;
+        let mut guard = lock_runtime();
+        let state = &mut *guard;
         if !check_token(state, token) {
             return BRIGHTON_SESSION_STALE;
         }
-        match state.session.as_ref() {
-            Some(session) => Some(session.audio.clone()),
-            None => None,
+        state.reap_finished();
+        if let Some(bridge) = &state.bridge {
+            Some(bridge.audio.clone())
+        } else {
+            match state.session.as_ref() {
+                Some(SessionSlot::Idle(session)) => Some(session.0.audio.clone()),
+                _ => None,
+            }
         }
     };
     let Some(audio) = audio else {
@@ -1497,10 +1875,18 @@ pub unsafe extern "C" fn brighton_session_wifi_request(
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_mut() else {
-        return BRIGHTON_SESSION_STALE;
-    };
-    let Some(request) = session.wifi.next() else {
+    state.reap_finished();
+    let mut result = state.running_request(|reply| Command::WifiRequest { reply });
+    if result.is_err() {
+        if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+            state.force_idle();
+        }
+        result = match state.session.as_mut() {
+            Some(SessionSlot::Idle(session)) => Ok(session.0.wifi.next()),
+            _ => return BRIGHTON_SESSION_STALE,
+        };
+    }
+    let Some(request) = result.unwrap() else {
         return 0;
     };
     // SAFETY: capacity == message size, request.len() <= size.
@@ -1522,17 +1908,29 @@ pub unsafe extern "C" fn brighton_session_wifi_reply(
     if bytes.is_null() || length != BrightonWiFiBridge::SIZE {
         return BRIGHTON_SESSION_ARGUMENT;
     }
-    let guard = lock_runtime();
-    let state = &*guard;
+    let mut guard = lock_runtime();
+    let state = &mut *guard;
     if !check_token(state, token) {
         return BRIGHTON_SESSION_STALE;
     }
-    let Some(session) = state.session.as_ref() else {
-        return BRIGHTON_SESSION_STALE;
-    };
+    state.reap_finished();
     // SAFETY: bytes has length == message size readable bytes.
     let slice = unsafe { std::slice::from_raw_parts(bytes, length) };
-    if session.wifi.reply(slice) {
+    let owned = slice.to_vec();
+    let mut result = state.running_request(|reply| Command::WifiReply {
+        bytes: owned.clone(),
+        reply,
+    });
+    if result.is_err() {
+        if matches!(state.session.as_ref(), Some(SessionSlot::Running(_))) {
+            state.force_idle();
+        }
+        result = match state.session.as_mut() {
+            Some(SessionSlot::Idle(session)) => Ok(session.0.wifi.reply(&owned)),
+            _ => return BRIGHTON_SESSION_STALE,
+        };
+    }
+    if result.unwrap() {
         0
     } else {
         -1

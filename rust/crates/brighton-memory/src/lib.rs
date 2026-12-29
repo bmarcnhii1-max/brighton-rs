@@ -10,4 +10,4 @@ pub use bus::{FastPathRegion, MemoryBus};
 pub use error::{MemoryAccessError, TranslationFaultReason};
 pub use flat::{FlatPhysicalMemory, ReservationError};
 pub use mmio::{MMIODevice, MMIORegion};
-pub use segmented::SegmentedMemoryBus;
+pub use segmented::{SegmentedMemoryBus, SharedSegmentedMemoryBus};

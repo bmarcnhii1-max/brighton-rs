@@ -8,10 +8,12 @@
 //! re-exported here unchanged so that the linker exports the exact C symbols
 //! with the exact argument and return types.
 //!
-//! Threading: the C entry points serialize on one global `Mutex` owned by
-//! `brighton-session::runtime`; `brighton_session_wait_audio` releases that
-//! lock before waiting on the audio ring. The emulation loop itself is
-//! synchronous and runs on the thread that calls `brighton_session_start`.
+//! Threading: `brighton_session_start` spawns a dedicated emulation thread
+//! and returns immediately; `stop`/`destroy` signal and join it. The C entry
+//! points serialize control state on one global `Mutex` owned by
+//! `brighton-session::runtime`, while running-session calls use the
+//! thread-safe session bridge; `brighton_session_wait_audio` releases that
+//! lock before waiting on the audio ring.
 
 #![allow(non_camel_case_types)]
 

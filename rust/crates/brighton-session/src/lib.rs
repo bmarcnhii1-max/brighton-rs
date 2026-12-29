@@ -1,11 +1,15 @@
 //! Session layer ported from `engine/session/*.swift` and the C session ABI
 //! from `core/session/brighton_session.h`.
 //!
-//! The emulation loop is synchronous and single-threaded (the CPU, platform
-//! devices and hooks use `Rc`/`RefCell`); host-side networking, GL and
-//! emulation-thread scheduling are trait boundaries so the crate builds and
-//! tests on Windows x64 without a guest disk, GPU or native network library.
+//! `EmulationSession` itself is synchronous and single-threaded because the
+//! CPU, platform devices and hooks use `Rc`/`RefCell`. The C ABI runtime moves
+//! one session onto a dedicated emulation thread and talks to it through the
+//! thread-safe bridge in [`bridge`] (commands, shared status, input queue and
+//! frame snapshots). Host-side networking and GL are trait boundaries so the
+//! crate builds and tests on Windows x64 without a guest disk, GPU or native
+//! network library.
 
+pub(crate) mod bridge;
 pub mod disk_runtime;
 pub mod host_network;
 pub mod network_link;

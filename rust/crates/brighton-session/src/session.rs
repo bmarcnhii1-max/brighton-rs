@@ -16,8 +16,9 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use brighton_boot::block_disk::{BlockDiskCpu, BrightonBlockDisk};
@@ -51,7 +52,7 @@ use brighton_host::{DiskError, HostDisk};
 use brighton_input::InputEvent;
 use brighton_memory::{
     FastPathRegion, FlatPhysicalMemory, MemoryAccessError, MemoryBus, ReservationError,
-    SegmentedMemoryBus,
+    SharedSegmentedMemoryBus,
 };
 use brighton_platform::device::BrightonDevice as PlatformDevice;
 use brighton_platform::{
@@ -59,6 +60,9 @@ use brighton_platform::{
     SharedMemory, SST25VF080BFlash,
 };
 
+use crate::bridge::{
+    BridgeHandle, BridgeReceiver, BridgeShared, Command, DisplayInfo, Status,
+};
 use crate::network_link::{
     BrightonNetworkError, BrightonNetworkLink, NetworkBackend,
 };
@@ -279,41 +283,41 @@ impl Default for SessionOptions {
 }
 
 #[derive(Clone)]
-pub struct SharedBus(Rc<RefCell<SegmentedMemoryBus>>);
+pub struct SharedBus(SharedSegmentedMemoryBus);
 
 impl MemoryBus for SharedBus {
     fn length(&self) -> usize {
-        self.0.borrow().length()
+        self.0.length_shared()
     }
     fn window(&self) -> Option<(u32, u64)> {
-        self.0.borrow().window()
+        None
     }
     fn read_byte(&mut self, address: u32) -> Result<u8, MemoryAccessError> {
-        self.0.borrow_mut().read_byte(address)
+        self.0.read_byte_shared(address)
     }
     fn read_word16(&mut self, address: u32) -> Result<u16, MemoryAccessError> {
-        self.0.borrow_mut().read_word16(address)
+        self.0.read_word16_shared(address)
     }
     fn read_word32(&mut self, address: u32) -> Result<u32, MemoryAccessError> {
-        self.0.borrow_mut().read_word32(address)
+        self.0.read_word32_shared(address)
     }
     fn write_byte(&mut self, value: u8, address: u32) -> Result<(), MemoryAccessError> {
-        self.0.borrow_mut().write_byte(value, address)
+        self.0.write_byte_shared(value, address)
     }
     fn write_word16(&mut self, value: u16, address: u32) -> Result<(), MemoryAccessError> {
-        self.0.borrow_mut().write_word16(value, address)
+        self.0.write_word16_shared(value, address)
     }
     fn write_word32(&mut self, value: u32, address: u32) -> Result<(), MemoryAccessError> {
-        self.0.borrow_mut().write_word32(value, address)
+        self.0.write_word32_shared(value, address)
     }
     fn write_bytes(&mut self, bytes: &[u8], address: u32) -> Result<(), MemoryAccessError> {
-        self.0.borrow_mut().write_bytes(bytes, address)
+        self.0.write_bytes_shared(bytes, address)
     }
     fn read_bytes(&mut self, count: usize, address: u32) -> Result<Vec<u8>, MemoryAccessError> {
-        self.0.borrow_mut().read_bytes(count, address)
+        self.0.read_bytes_shared(count, address)
     }
     fn fast_path_region(&mut self, address: u32) -> Option<FastPathRegion> {
-        self.0.borrow_mut().fast_path_region(address)
+        self.0.fast_path_region_shared(address)
     }
 }
 
@@ -596,7 +600,7 @@ pub struct EmulationSession {
     pub memory_bus: SharedMemory,
     pub on_finish: Option<Box<dyn FnMut(&State)>>,
 
-    bus: Rc<RefCell<SegmentedMemoryBus>>,
+    bus: SharedSegmentedMemoryBus,
     ram_bytes: usize,
     gl_backend: Option<Box<dyn BrightonGLBackend>>,
     persistent_root_filesystem: bool,
@@ -617,16 +621,18 @@ pub struct EmulationSession {
 
     diagnostics: Rc<RefCell<Vec<String>>>,
     launch_buffer: Rc<RefCell<LaunchBuffer>>,
-    pending_vibrations: Rc<RefCell<Vec<BrightonVibration>>>,
+    pending_vibrations: Arc<Mutex<Vec<BrightonVibration>>>,
     ios_reset: Rc<Cell<bool>>,
     shared_virtual_time: Rc<Cell<u64>>,
     platform_state: PlatformState,
 
-    pending_input: Rc<RefCell<VecDeque<(InputEvent, Instant)>>>,
+    pending_input: Arc<Mutex<VecDeque<(InputEvent, Instant)>>>,
     buttons_down: HashMap<Button, (Instant, u64)>,
     releases_due: HashMap<Button, u64>,
-    stop_requested: Rc<Cell<bool>>,
-    requested_frame_rate: Rc<Cell<i32>>,
+    stop_requested: Arc<AtomicBool>,
+    requested_frame_rate: Arc<AtomicI32>,
+    bridge: Option<Arc<BridgeShared>>,
+    bridge_receiver: Option<BridgeReceiver>,
     state: State,
     run_loop_has_started: bool,
     run_loop_has_finished: bool,
@@ -718,11 +724,11 @@ impl EmulationSession {
             IOSMemoryLayout::LOW_SRAM_SIZE,
             IOSMemoryLayout::LOW_SRAM_BASE,
         );
-        let bus = Rc::new(RefCell::new(SegmentedMemoryBus::new(vec![
+        let mut bus = SharedSegmentedMemoryBus::new(vec![
             Box::new(ram),
             Box::new(low_sram),
-        ])));
-        let shared_memory: SharedMemory = bus.clone();
+        ]);
+        let shared_memory: SharedMemory = Rc::new(RefCell::new(bus.clone()));
         let shared_bus = SharedBus(bus.clone());
 
         let cpu = Cpu::new(Box::new(shared_bus.clone()));
@@ -733,7 +739,7 @@ impl EmulationSession {
             lines: Vec::new(),
             dropped: 0,
         }));
-        let pending_vibrations = Rc::new(RefCell::new(Vec::new()));
+        let pending_vibrations = Arc::new(Mutex::new(Vec::new()));
         let ios_reset = Rc::new(Cell::new(false));
         let shared_virtual_time = Rc::new(Cell::new(0u64));
 
@@ -784,7 +790,7 @@ impl EmulationSession {
             nor_contents.as_deref(),
         );
         for region in platform.regions() {
-            bus.borrow_mut().add_region(region);
+            bus.add_region(region);
         }
 
         let audio = BrightonAudioBuffer::new();
@@ -853,8 +859,7 @@ impl EmulationSession {
                 base_address: IOSMemoryLayout::EXTERNAL_DISK_BASE,
                 length: disk_size as usize,
             }));
-            bus.borrow_mut()
-                .add_region(Box::new(ExternalDiskRegion(external.clone())));
+            bus.add_region(Box::new(ExternalDiskRegion(external.clone())));
             external_disk = Some(external);
             external_disk_size = disk_size as usize;
         }
@@ -872,7 +877,7 @@ impl EmulationSession {
         let prepared = KernelBootstrap::prepare(
             kernel,
             Some(device_tree),
-            &mut *bus.borrow_mut(),
+            &mut bus,
             Some(BrightonBlockDisk::SCRATCH_BYTES as i64),
             boot_arguments.as_deref(),
             boot_logo.as_ref(),
@@ -883,7 +888,7 @@ impl EmulationSession {
         let cpu_power = S5L8922XCPUPower::new(
             kernel,
             platform_device,
-            &mut *bus.borrow_mut(),
+            &mut bus,
         );
         if device.soc == SoC::S5L8922 && cpu_power.is_none() {
             return Err(HFSPlusError::unsupported(
@@ -1082,11 +1087,13 @@ impl EmulationSession {
             ios_reset,
             shared_virtual_time,
             platform_state,
-            pending_input: Rc::new(RefCell::new(VecDeque::new())),
+            pending_input: Arc::new(Mutex::new(VecDeque::new())),
             buttons_down: HashMap::new(),
             releases_due: HashMap::new(),
-            stop_requested: Rc::new(Cell::new(false)),
-            requested_frame_rate: Rc::new(Cell::new(60)),
+            stop_requested: Arc::new(AtomicBool::new(false)),
+            requested_frame_rate: Arc::new(AtomicI32::new(60)),
+            bridge: None,
+            bridge_receiver: None,
             state: State::Running,
             run_loop_has_started: false,
             run_loop_has_finished: false,
@@ -1138,11 +1145,17 @@ impl EmulationSession {
     }
 
     pub fn set_frame_rate(&mut self, rate: i32) {
-        self.requested_frame_rate.set(rate);
+        self.requested_frame_rate.store(rate, Ordering::Relaxed);
+        if let Some(bridge) = &self.bridge {
+            bridge.signal();
+        }
     }
 
     pub fn next_vibration(&mut self) -> Option<BrightonVibration> {
-        let mut vibrations = self.pending_vibrations.borrow_mut();
+        let mut vibrations = self
+            .pending_vibrations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if vibrations.is_empty() {
             None
         } else {
@@ -1152,13 +1165,212 @@ impl EmulationSession {
 
     pub fn send(&mut self, event: InputEvent) {
         self.pending_input
-            .borrow_mut()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push_back((event, Instant::now()));
+        if let Some(bridge) = &self.bridge {
+            bridge.signal();
+        }
     }
 
     /// Number of host input events waiting for the emulation loop.
     pub fn pending_input_len(&self) -> usize {
-        self.pending_input.borrow().len()
+        self.pending_input
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
+
+    /// Attaches the cross-thread bridge and returns the frontend handles.
+    /// Called once before the session is moved to the emulation thread.
+    pub(crate) fn attach_bridge(&mut self) -> BridgeHandle {
+        let (command_sender, command_receiver) = mpsc::channel();
+        let width = self.device.framebuffer_size() as usize;
+        let mut frame = vec![0u8; width];
+        self.display.copy_current_frame(&mut frame);
+        let touch = self.platform.touch.borrow().diagnostics();
+        let status = Status {
+            state: self.state.clone(),
+            retired: self.retired,
+            virtual_time: self.virtual_time,
+            touch_diagnostics: touch,
+            storage_error: self.storage_flush_error.clone(),
+        };
+        let shared = Arc::new(BridgeShared::new(command_sender, status, frame));
+        self.bridge = Some(shared.clone());
+        self.bridge_receiver = Some(BridgeReceiver {
+            receiver: command_receiver,
+        });
+        BridgeHandle {
+            shared,
+            input: self.pending_input.clone(),
+            stop: self.stop_requested.clone(),
+            frame_rate: self.requested_frame_rate.clone(),
+            vibrations: self.pending_vibrations.clone(),
+            audio: self.audio.clone(),
+        }
+    }
+
+    fn update_status(&mut self) {
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        let (retired, virtual_time, touch) = {
+            let cpu = self.cpu.borrow();
+            (
+                cpu.retired_instruction_count,
+                cpu.virtual_time(),
+                self.platform.touch.borrow().diagnostics(),
+            )
+        };
+        bridge.publish_status(Status {
+            state: self.state.clone(),
+            retired,
+            virtual_time,
+            touch_diagnostics: touch,
+            storage_error: self.storage_flush_error.clone(),
+        });
+    }
+
+    fn drain_messages_into_bridge(&mut self) {
+        let Some(bridge) = self.bridge.clone() else {
+            return;
+        };
+        let mut text = self.new_diagnostics();
+        text.push_str(&self.new_kernel_messages());
+        bridge.append_messages(&text);
+        let launches = self.new_launches();
+        bridge.append_launches(&launches);
+    }
+
+    /// Serviced by the emulation thread at chunk boundaries.
+    fn service_bridge(&mut self) {
+        let Some(bridge) = self.bridge.clone() else {
+            return;
+        };
+        let commands: Vec<Command> = {
+            let receiver = self
+                .bridge_receiver
+                .as_mut()
+                .expect("bridge receiver is attached with the bridge");
+            let mut commands = Vec::new();
+            while let Ok(command) = receiver.receiver.try_recv() {
+                commands.push(command);
+            }
+            commands
+        };
+        for command in commands {
+            match command {
+                Command::Forward {
+                    host_port,
+                    ios_port,
+                    lan,
+                    reply,
+                } => {
+                    let result = self.open_forward(host_port, ios_port, lan);
+                    let _ = reply.send(result);
+                }
+                Command::WifiRequest { reply } => {
+                    let _ = reply.send(self.wifi.next());
+                }
+                Command::WifiReply { bytes, reply } => {
+                    let _ = reply.send(self.wifi.reply(&bytes));
+                }
+                Command::Orientation { turns, reply } => {
+                    self.set_orientation(turns);
+                    let _ = reply.send(());
+                }
+                Command::Acceleration { x, y, z, reply } => {
+                    self.set_acceleration(x, y, z);
+                    let _ = reply.send(());
+                }
+                Command::Frame { reply } => {
+                    let size = self.device.framebuffer_size() as usize;
+                    let info = {
+                        let mut frame = bridge
+                            .frame
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if frame.len() != size {
+                            frame.resize(size, 0);
+                        }
+                        self.display.copy_current_frame(&mut frame);
+                        DisplayInfo {
+                            boot_screen: self.display.shows_boot_screen(),
+                            panel_lit: self.display.is_lit(),
+                        }
+                    };
+                    let _ = reply.send(info);
+                }
+                Command::DisplayState { reply } => {
+                    let info = DisplayInfo {
+                        boot_screen: self.display.shows_boot_screen(),
+                        panel_lit: self.display.is_lit(),
+                    };
+                    let _ = reply.send(info);
+                }
+                Command::DrainMessages { reply } => {
+                    self.drain_messages_into_bridge();
+                    let _ = reply.send(());
+                }
+            }
+        }
+        let input: Vec<(InputEvent, Instant)> = {
+            let mut queue = self
+                .pending_input
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            queue.drain(..).collect()
+        };
+        if !input.is_empty() {
+            self.apply_input(&input);
+        }
+        self.update_status();
+    }
+
+    /// Publishes the final status, frame and queued diagnostics before the
+    /// emulation thread returns the session.
+    pub(crate) fn finish_bridge(&mut self, panic_message: Option<&str>) {
+        let Some(bridge) = self.bridge.clone() else {
+            return;
+        };
+        self.drain_messages_into_bridge();
+        let size = self.device.framebuffer_size() as usize;
+        let mut frame = vec![0u8; size];
+        self.display.copy_current_frame(&mut frame);
+        bridge.set_frame(&frame);
+        let (retired, virtual_time, touch) = {
+            let cpu = self.cpu.borrow();
+            (
+                cpu.retired_instruction_count,
+                cpu.virtual_time(),
+                self.platform.touch.borrow().diagnostics(),
+            )
+        };
+        let state = match panic_message {
+            Some(message) => State::Panicked(message.to_owned()),
+            None => self.state.clone(),
+        };
+        let statistics = self.statistics();
+        let tables = self.tables();
+        if collecting_data() {
+            bridge.set_statistics(statistics);
+            bridge.set_tables(tables);
+        }
+        bridge.publish_status(Status {
+            state,
+            retired,
+            virtual_time,
+            touch_diagnostics: touch,
+            storage_error: self.storage_flush_failure_description(),
+        });
+    }
+
+    pub(crate) fn mark_panicked(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.state = State::Panicked(message);
+        self.run_loop_has_started = true;
+        self.run_loop_has_finished = true;
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -1226,9 +1438,11 @@ impl EmulationSession {
                 storage_flushed: self.storage_flush_error.is_none(),
             };
         }
-        // The loop is driven synchronously; a caller can only reach this
-        // branch from another thread, which is a host-thread boundary.
-        self.stop_requested.set(true);
+        // The loop is running on another thread; flip the shared flag.
+        self.stop_requested.store(true, Ordering::SeqCst);
+        if let Some(bridge) = &self.bridge {
+            bridge.signal();
+        }
         StopResult {
             state: self.state.clone(),
             storage_flushed: self.storage_flush_error.is_none(),
@@ -1506,6 +1720,10 @@ impl EmulationSession {
             &[],
         );
         self.statistic_values = list;
+        if let Some(bridge) = &self.bridge {
+            bridge.set_statistics(self.statistic_values.clone());
+            bridge.set_tables(self.table_text.clone());
+        }
     }
 
     fn update_snapshot_from_cpu(&mut self) {
@@ -1515,6 +1733,8 @@ impl EmulationSession {
         };
         self.retired = retired;
         self.virtual_time = virtual_time;
+        let touch = self.platform.touch.borrow().diagnostics();
+        self.touch_diagnostics = touch;
     }
 
     fn apply_input(&mut self, input: &[(InputEvent, Instant)]) {
@@ -1575,9 +1795,16 @@ impl EmulationSession {
         };
         let duration = Duration::from_secs_f64(seconds.max(0.001));
         let started = Instant::now();
-        let has_input = !self.pending_input.borrow().is_empty();
+        let has_input = !self
+            .pending_input
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty();
         if !has_input {
-            std::thread::sleep(duration);
+            match &self.bridge {
+                Some(bridge) => bridge.wait_timeout(duration),
+                None => std::thread::sleep(duration),
+            }
         }
         let elapsed = started
             .elapsed()
@@ -1592,14 +1819,18 @@ impl EmulationSession {
         let mut last_published: u64 = 0;
         self.work_timing = BrightonWorkTiming::new(last_statistics);
         loop {
-            if self.stop_requested.get() {
+            self.service_bridge();
+            if self.stop_requested.load(Ordering::SeqCst) {
                 break;
             }
             let work_started = host_uptime_nanoseconds();
             let waited_before = self.work_timing.idle_nanoseconds();
-            let frame_rate = self.requested_frame_rate.get();
+            let frame_rate = self.requested_frame_rate.load(Ordering::Relaxed);
             let input: Vec<(InputEvent, Instant)> = {
-                let mut queue = self.pending_input.borrow_mut();
+                let mut queue = self
+                    .pending_input
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 queue.drain(..).collect()
             };
             let target = 1_000_000_000u64 / frame_rate.max(1) as u64;
@@ -1614,9 +1845,16 @@ impl EmulationSession {
             {
                 suspended = true;
                 let waiting = host_uptime_nanoseconds();
-                let has_input = !self.pending_input.borrow().is_empty();
+                let has_input = !self
+                    .pending_input
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .is_empty();
                 if !has_input {
-                    std::thread::sleep(Duration::from_millis(50));
+                    match &self.bridge {
+                        Some(bridge) => bridge.wait_timeout(Duration::from_millis(50)),
+                        None => std::thread::sleep(Duration::from_millis(50)),
+                    }
                 }
                 let waited = host_uptime_nanoseconds().wrapping_sub(waiting);
                 self.work_timing.waited(waited, false);
@@ -1736,11 +1974,23 @@ impl EmulationSession {
         }
     }
 
+    fn sync_cpu_from_platform(&mut self) {
+        let irq = self.platform_state.irq_asserted.get();
+        let fiq = self.platform_state.fiq_asserted.get();
+        let next = self.platform.next_device_event_at();
+        let mut cpu = self.cpu.borrow_mut();
+        cpu.irq_asserted = irq;
+        cpu.fiq_asserted = fiq;
+        cpu.next_device_event_at = next;
+    }
+
     fn run_cpu(&mut self, max_units: usize, deadline: u64) -> Result<usize, State> {
+        const CHUNK_UNITS: usize = 32_768;
         let mut units = 0usize;
         let mut restore_breakpoint: Option<u32> = None;
         while units < max_units {
-            if self.stop_requested.get() {
+            self.service_bridge();
+            if self.stop_requested.load(Ordering::SeqCst) {
                 break;
             }
             let virtual_time = self.cpu.borrow().virtual_time();
@@ -1751,14 +2001,24 @@ impl EmulationSession {
             let next_event = self.platform.next_device_event_at();
             if virtual_time >= next_event {
                 self.platform.device_event_due(virtual_time);
-                self.shared_virtual_time.set(virtual_time);
+                self.shared_virtual_time.set(self.cpu.borrow().virtual_time());
             }
+            self.sync_cpu_from_platform();
+            let virtual_time = self.cpu.borrow().virtual_time();
+            if virtual_time >= deadline {
+                break;
+            }
+            let next_event = self.platform.next_device_event_at();
+            let to_event = next_event.saturating_sub(virtual_time);
+            let to_deadline = deadline.saturating_sub(virtual_time);
+            let chunk = (max_units - units)
+                .min(CHUNK_UNITS)
+                .min(usize::try_from(to_event).unwrap_or(usize::MAX))
+                .min(usize::try_from(to_deadline).unwrap_or(usize::MAX))
+                .max(1);
             let started = {
                 let mut cpu = self.cpu.borrow_mut();
-                cpu.irq_asserted = self.platform_state.irq_asserted.get();
-                cpu.fiq_asserted = self.platform_state.fiq_asserted.get();
-                cpu.next_device_event_at = self.platform.next_device_event_at();
-                cpu.run_for(1, deadline)
+                cpu.run_for(chunk, deadline)
             };
             if let Some(address) = restore_breakpoint.take() {
                 if self.hook_context.borrow().has_native(address) {
@@ -1766,7 +2026,7 @@ impl EmulationSession {
                 }
             }
             if started > 0 {
-                units += 1;
+                units += started;
             }
             if self.ios_reset.get() {
                 let (pc, lr, sp) = {
@@ -1979,14 +2239,18 @@ impl EmulationSession {
         {
             let mut ctx = self.hook_context.borrow_mut();
             let vibrate = move |request: BrightonVibration| {
-                let full = pending_vibrations.borrow().len() >= 16;
                 let cancel = request == BrightonVibration::cancel();
+                let mut queue = pending_vibrations
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let full = queue.len() >= 16;
                 if cancel {
-                    pending_vibrations.borrow_mut().clear();
+                    queue.clear();
                 }
                 if !full || cancel {
-                    pending_vibrations.borrow_mut().push(request);
+                    queue.push(request);
                 }
+                drop(queue);
                 if full && !cancel {
                     record_diagnostic(
                         &vibrate_diagnostics,
@@ -2069,20 +2333,18 @@ impl EmulationSession {
     }
 
     fn ram_word(&self, offset: usize) -> Option<u32> {
-        let mut bus = self.bus.borrow_mut();
-        bus.read_word32(
-            IOSMemoryLayout::RAM_PHYSICAL_BASE.wrapping_add(offset as u32),
-        )
-        .ok()
+        self.bus
+            .read_word32_shared(IOSMemoryLayout::RAM_PHYSICAL_BASE.wrapping_add(offset as u32))
+            .ok()
     }
 
     fn ram_bytes_slice(&self, offset: usize, count: usize) -> Option<Vec<u8>> {
-        let mut bus = self.bus.borrow_mut();
-        bus.read_bytes(
-            count,
-            IOSMemoryLayout::RAM_PHYSICAL_BASE.wrapping_add(offset as u32),
-        )
-        .ok()
+        self.bus
+            .read_bytes_shared(
+                count,
+                IOSMemoryLayout::RAM_PHYSICAL_BASE.wrapping_add(offset as u32),
+            )
+            .ok()
     }
 
     /// Kernel messages logged since the last call, read from the kernel's

@@ -490,17 +490,24 @@ fn runtime_abi_creates_starts_snapshots_and_destroys_synthetic_session() {
     let mut jit = -1i32;
     let mut retired = 0u64;
     let mut virtual_time = 0u64;
-    unsafe {
-        assert_eq!(
-            brighton_session_snapshot(
-                token,
-                &mut state,
-                &mut retired,
-                &mut virtual_time,
-                &mut jit
-            ),
-            0
-        );
+    let start = std::time::Instant::now();
+    loop {
+        unsafe {
+            assert_eq!(
+                brighton_session_snapshot(
+                    token,
+                    &mut state,
+                    &mut retired,
+                    &mut virtual_time,
+                    &mut jit
+                ),
+                0
+            );
+        }
+        if state != BRIGHTON_IOS_RUNNING || start.elapsed() > std::time::Duration::from_secs(5) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert_eq!(state, BRIGHTON_IOS_SHUT_DOWN);
     assert_eq!(retired, 2);

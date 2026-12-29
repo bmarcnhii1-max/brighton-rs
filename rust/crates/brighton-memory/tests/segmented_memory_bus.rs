@@ -1,7 +1,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use brighton_memory::{FastPathRegion, FlatPhysicalMemory, MemoryAccessError, MemoryBus, SegmentedMemoryBus};
+use brighton_memory::{
+    FastPathRegion, FlatPhysicalMemory, MemoryAccessError, MemoryBus, SegmentedMemoryBus,
+    SharedSegmentedMemoryBus,
+};
 
 /// Keeps a handle to a region after it is moved into the bus, like the class
 /// references the Swift test holds.
@@ -97,4 +100,59 @@ fn region_added_later_is_reachable() {
     bus.add_region(Box::new(FlatPhysicalMemory::new(0x1000, 0x5000)));
     bus.write_byte(0x77, 0x5001).unwrap();
     assert_eq!(bus.read_byte(0x5001).unwrap(), 0x77);
+}
+
+struct ReentrantDevice {
+    bus: SharedSegmentedMemoryBus,
+    observed: Rc<RefCell<u32>>,
+}
+
+impl MemoryBus for ReentrantDevice {
+    fn length(&self) -> usize {
+        0x1000
+    }
+    fn window(&self) -> Option<(u32, u64)> {
+        Some((0x9000_0000, 0x1000))
+    }
+    fn read_byte(&mut self, _address: u32) -> Result<u8, MemoryAccessError> {
+        Ok(0)
+    }
+    fn read_word16(&mut self, _address: u32) -> Result<u16, MemoryAccessError> {
+        Ok(0)
+    }
+    fn read_word32(&mut self, _address: u32) -> Result<u32, MemoryAccessError> {
+        Ok(0)
+    }
+    fn write_byte(&mut self, _value: u8, _address: u32) -> Result<(), MemoryAccessError> {
+        Ok(())
+    }
+    fn write_word16(&mut self, _value: u16, _address: u32) -> Result<(), MemoryAccessError> {
+        Ok(())
+    }
+    fn write_word32(&mut self, value: u32, _address: u32) -> Result<(), MemoryAccessError> {
+        let ram = self.bus.read_word32_shared(0x8000_0000).unwrap();
+        *self.observed.borrow_mut() = ram;
+        self.bus.write_word32_shared(value ^ ram, 0x8000_0000).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn shared_regions_allow_reentrant_memory_access_from_a_device_callback() {
+    let mut bus = SharedSegmentedMemoryBus::new(vec![Box::new(FlatPhysicalMemory::new(
+        0x1000,
+        0x8000_0000,
+    ))]);
+    let handle = bus.clone();
+    bus.write_word32_shared(0x1234_5678, 0x8000_0000).unwrap();
+    let observed = Rc::new(RefCell::new(0));
+    bus.add_region(Box::new(ReentrantDevice {
+        bus: handle.clone(),
+        observed: observed.clone(),
+    }));
+    // The clone made before add_region sees the new region and its callback can
+    // read and write RAM while the device region is borrowed.
+    handle.write_word32_shared(1, 0x9000_0000).unwrap();
+    assert_eq!(*observed.borrow(), 0x1234_5678);
+    assert_eq!(bus.read_word32_shared(0x8000_0000).unwrap(), 0x1234_5679);
 }
