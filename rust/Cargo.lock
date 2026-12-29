@@ -21,6 +21,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "brighton-core"
+version = "0.1.0"
+dependencies = [
+ "brighton-session",
+]
+
+[[package]]
 name = "brighton-cpu"
 version = "0.1.0"
 dependencies = [
@@ -69,6 +76,10 @@ version = "0.1.0"
 dependencies = [
  "brighton-memory",
 ]
+
+[[package]]
+name = "brighton-jit"
+version = "0.1.0"
 
 [[package]]
 name = "brighton-memory"

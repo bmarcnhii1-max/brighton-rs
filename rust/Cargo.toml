@@ -18,6 +18,8 @@ members = [
     "crates/brighton-boot",
     "crates/brighton-host",
     "crates/brighton-session",
+    "crates/brighton-core",
+    "crates/brighton-jit",
 ]
 
 [workspace.package]
