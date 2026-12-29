@@ -79,8 +79,12 @@ extents overflow, special-fork leaf chain, catalog/attribute records, fork reads
 Also done: `BTreeBuilder` (packed leaf/index levels, header node, node map),
 `HFSPlusForkContent`, `HFSPlusVolumeWriter` (block allocation, fork placement,
 header/alternate header, journal info block, progress).
+Also done: resource payloads extracted mechanically from the Swift resource
+files into `resources/*.bin` + `resources.rs` (`include_bytes!`), 12 enums /
+18 payloads (apt, ctl, keys, ssh, trust, ios3).
 Remaining: IPAInstaller/RootFilesystemBuilder/BrightonDiskEditor and the
-bootstrap resource files (Cydia/Apt/Ctl/Keys/SSH/Trust/Apps).
+bootstrap logic (Cydia/Apt/Ctl/Keys/SSH/Trust/Apps/TimeZone/UIKitArtwork/
+HostFiles/DiskOptions/IOS5Network/BrightonIOSPreparation).
 - parsing: `ZipArchiveReader`, `FirmwareParsingError`.
 - boot: `AppleLZSS`, `DeviceTreeMemoryMap`, `DeviceTreePatcher`,
   `FirmwareDecryption`, `IMG3Container`, `ReferenceFirmwareKeys`,

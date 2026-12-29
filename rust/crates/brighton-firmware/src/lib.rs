@@ -14,6 +14,7 @@ pub mod hfs_volume;
 pub mod hfs_writer;
 pub mod img3;
 pub mod keys;
+pub mod resources;
 mod lzss;
 pub mod udif;
 mod zip;
