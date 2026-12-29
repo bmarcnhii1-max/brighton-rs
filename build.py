@@ -14,7 +14,7 @@ from windows import windows_libraries
 
 ROOT = Path(__file__).resolve().parent
 HEADERS = ("host", "jit", "crypto", "compression", "net", "rust")
-TOOLS = {"BrightonIOSPrep": "ios-prep", "BrightonDiskTool": "disk-tool"}
+TOOLS = ("BrightonIOSPrep", "BrightonDiskTool")
 ARCHES = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}
 
 
@@ -54,6 +54,25 @@ def build_rust_core(env, target, work, windows, mac):
     raise ValueError(f"cargo did not produce libbrighton_core.a or {shared.name} in {release}")
 
 
+def build_rust_tools(env, target, work, output, windows):
+    """Build the Rust CLI tools from rust/ and copy them into output."""
+    tools_target = work / "rust-tools"
+    tools_env = dict(env, CARGO_TARGET_DIR=str(tools_target))
+    run("cargo", "build", "--locked", "--release", "-p", "brighton-tools", "--bins",
+        "--target", target, "--manifest-path", ROOT / "rust" / "Cargo.toml", env=tools_env)
+    release = tools_target / target / "release"
+    ext = ".exe" if windows else ""
+    binaries = []
+    for name in TOOLS:
+        source = release / f"{name}{ext}"
+        if not source.is_file():
+            raise ValueError(f"cargo did not produce {name}{ext} in {release}")
+        binary = output / f"{name}{ext}"
+        shutil.copy2(source, binary)
+        binaries.append(binary)
+    return binaries
+
+
 def resolve_rust_core_path(path, windows):
     """Return (link_library, shared_library) for an explicit brighton-core artifact."""
     path = required(path)
@@ -88,15 +107,15 @@ def build(args):
     target = arch + {"Darwin": "-apple-darwin", "Windows": "-pc-windows-msvc",
                      "Linux": "-unknown-linux-gnu"}[os_name]
 
-    engine_mode = (args.engine or os.environ.get("BRIGHTON_ENGINE") or "swift").lower()
+    engine_mode = (args.engine or os.environ.get("BRIGHTON_ENGINE") or "rust").lower()
     if engine_mode not in {"swift", "rust"}:
         raise ValueError(f"unknown engine {engine_mode!r}; use swift or rust (BRIGHTON_ENGINE)")
     if engine_mode == "swift" and args.rust_core:
         raise ValueError("--rust-core requires --engine rust")
     desktop_only = args.desktop_only
-    # the two Swift CLI tools still import the Swift engine, so rust mode only
-    # drops Swift when --desktop-only skips them
-    need_swift = engine_mode == "swift" or not desktop_only
+    # the CLI tools are Rust (brighton-tools); only the legacy Swift desktop
+    # engine needs a Swift toolchain
+    need_swift = engine_mode == "swift"
 
     graphics = args.graphics
     zlib = args.zlib
@@ -215,11 +234,7 @@ def build(args):
         link_flags += ["-Xlinker", "-z", "-Xlinker", "max-page-size=16384"]
     binaries = []
     if not desktop_only:
-        for name, tool in TOOLS.items():
-            binary = args.output / f"{name}{ext}"
-            run(swift, *swift_flags, "-I", modules, *link_flags, ROOT / "tools" / tool / "main.swift",
-                engine, *core, rust, *platform_libs, "-o", binary)
-            binaries.append(binary)
+        binaries.extend(build_rust_tools(env, target, work, args.output, windows))
     backend = args.output / f"brighton-desktop{ext}"
     desktop_flags = ["-Xlinker", "/entry:wmainCRTStartup", "-Xlinker", "/subsystem:console"] if windows else []
     swift_sdk = ["-sdk", sdk] if mac else []
@@ -287,8 +302,8 @@ def main(expected_host=None):
     parser.add_argument("--zlib", type=lambda p: Path(p).resolve(),
                         help="Windows zlib SDK with include/zlib.h and lib/z.lib")
     parser.add_argument("--engine", choices=("swift", "rust"),
-                        default=os.environ.get("BRIGHTON_ENGINE", "swift").lower(),
-                        help="engine library for brighton-desktop: swift (default) or rust (BRIGHTON_ENGINE)")
+                        default=os.environ.get("BRIGHTON_ENGINE", "rust").lower(),
+                        help="engine library for brighton-desktop: rust (default) or legacy swift (BRIGHTON_ENGINE)")
     parser.add_argument("--desktop-only", action="store_true",
                         help="build only brighton-desktop, skipping BrightonIOSPrep and BrightonDiskTool")
     parser.add_argument("--rust-core", type=lambda p: Path(p).resolve(),

@@ -1,6 +1,56 @@
 # module tests
 
-run these from the brighton checkout. after `make rust`, use `swift test --build-system native --filter ClassName` to run a single swift test class. `make test` needs an arm64 host to execute generated code. [build](../hosts/build.md), [makefile](../../Makefile)
+run these from the brighton checkout. the desktop engine is the Rust workspace
+(`rust/Cargo.toml`, 22 crates):
+
+```bash
+cargo test --manifest-path rust/Cargo.toml --workspace   # 149 suites, 891 tests pass
+cargo test --release -p brighton-core --manifest-path rust/Cargo.toml
+```
+
+`make test` runs the C, Rust (`brighton-core` cargo), Python and remaining
+Swift tests; the legacy Swift tests still use
+`swift test --build-system native --filter ClassName` until `tests/swift/` is
+removed, and need an arm64 host to execute generated code. [build](../hosts/build.md),
+[rust cutover](../rust-cutover.md), [makefile](../../Makefile)
+
+Rust-side checks added in the current tree:
+
+- `cargo test --manifest-path rust/Cargo.toml --workspace` covers all 22 crates,
+  including `brighton-tools` (8/8 tests; Rust `BrightonIOSPrep` /
+  `BrightonDiskTool`).
+- C ABI: `tests/session_abi.c` linked against
+  `build/rust/host/brighton_core.lib` prints `session c abi passed`.
+- Guest network/SSH link: `brighton-session/tests/network_link.rs`
+  (`uart_and_network_link_loop_slip_bytes_in_both_directions`) covers the UART
+  SLIP link and the allocator-hook path.
+- DBT: `brighton-cpu-dbt-x64/tests/compile.rs`,
+  `brighton-session/tests/dbt_x64.rs` (8/8, including
+  `tlb_maintenance_outside_the_engine_invalidates_translated_entries` for TLB
+  maintenance outside the engine, plus stop-address refresh invalidation,
+  deferred CPU TLB flush and device fast-path load/store regression tests) and
+  `dbt_x64_disabled.rs`. DBT full guest boot and throughput optimization are
+  verified on Windows x86-64 (clean 60 s: 178.72 MIPS average, 301.8 MIPS busy
+  rate); non-x86-64 targets and `BRIGHTON_NO_DBT=1` (or `BRIGHTON_DBT=0|off`)
+  use the interpreter. `BRIGHTON_ASYNC_TRANSLATION`,
+  `BRIGHTON_DBT_MEASURE`, `BRIGHTON_DBT_TIME_INTERPRETED`,
+  `BRIGHTON_DBT_PROFILE_INTERPRETED` and `BRIGHTON_DBT_RECORD_BLOCKS` are
+  diagnostic switches; `BRIGHTON_SWIFT_INTERPRETER` keeps the old interpreter
+  path for comparison.
+- Host GL / guest boot smoke: `cargo run --release --manifest-path rust/Cargo.toml
+  -p brighton-host-gl --bin boot_guest_gl -- 430 <guest-dir> <output-dir>`
+  with `BRIGHTON_GRAPHICS`/`BRIGHTON_ZLIB` set (default x86-64 DBT, or set
+  `BRIGHTON_NO_DBT=1` for the interpreter); see
+  [build](../hosts/build.md#host-gl-smoke-boot_guest_gl) and
+  [rust cutover](../rust-cutover.md) for the verified Windows x86-64 results
+  (430 s JIT and 500 s interpreter runs). `brighton-core` example `boot_guest`
+  prints all `engine.*` statistics.
+- CLI tool binaries: `BrightonIOSPrep` / `BrightonDiskTool` were smoke-tested
+  for usage, unknown device and error exits; successful disk-edit commands
+  against a real HFS image were not smoke-tested (no fixture), but the
+  `brighton-firmware` tests cover that behavior.
+- Python packaging/runtime tests: `py -3 -m unittest discover -s tests -p "test_*.py"`
+  (43 OK, 12 skipped). `tests/test_windows_runtime.py`: 5/5.
 
 - `make abi-test` calls the engine from c.
 - `make net-test` checks the network link with local sockets.

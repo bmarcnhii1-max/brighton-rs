@@ -1,0 +1,16 @@
+[package]
+name = "brighton-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brighton-firmware = { path = "../brighton-firmware" }
+
+[[bin]]
+name = "BrightonIOSPrep"
+path = "src/bin/BrightonIOSPrep.rs"
+
+[[bin]]
+name = "BrightonDiskTool"
+path = "src/bin/BrightonDiskTool.rs"

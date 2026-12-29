@@ -1,3 +1,8 @@
+param(
+    [ValidateSet('rust', 'swift')]
+    [string]$Engine = $(if ($env:BRIGHTON_ENGINE) { $env:BRIGHTON_ENGINE } else { 'rust' }),
+    [switch]$DesktopOnly
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
@@ -14,10 +19,13 @@ $version = (Select-String '^version: (\S+)' app/flutter/pubspec.yaml).Matches.Gr
 $name = "Brighton-v$version-windows-$arch"
 $runtime = Join-Path $stage 'runtime'
 
-# swiftc can report the import library directory separately from the runtime
-$swiftCore = @(where.exe '$PATH:swiftCore.dll')
-$swiftRuntime = Split-Path -Parent $swiftCore[0]
-py -3 -B -m windows --output $runtime --swift-runtime $swiftRuntime --graphics $env:BRIGHTON_GRAPHICS --zlib $env:BRIGHTON_ZLIB
+# Rust engine is the default. Without -DesktopOnly the Rust CLI tools
+# (BrightonIOSPrep/BrightonDiskTool) are built from rust/crates/brighton-tools;
+# -DesktopOnly skips them. The default Rust build needs no Swift toolchain.
+$buildArgs = @('-3', '-B', '-m', 'windows', '--output', $runtime,
+    '--engine', $Engine, '--graphics', $env:BRIGHTON_GRAPHICS, '--zlib', $env:BRIGHTON_ZLIB)
+if ($DesktopOnly) { $buildArgs += '--desktop-only' }
+& py @buildArgs
 Push-Location app/flutter
 try {
     flutter build windows --release
@@ -28,7 +36,9 @@ try {
 $bundle = Join-Path $stage $name
 Copy-Item -LiteralPath "app/flutter/build/windows/$arch/runner/Release" -Destination $bundle -Recurse
 Move-Item -LiteralPath $runtime -Destination (Join-Path $bundle 'runtime')
-foreach ($path in @('brighton.exe', 'flutter_windows.dll', 'runtime/brighton-desktop.exe')) {
+$required = @('brighton.exe', 'flutter_windows.dll', 'runtime/brighton-desktop.exe')
+if (-not $DesktopOnly) { $required += @('runtime/BrightonIOSPrep.exe', 'runtime/BrightonDiskTool.exe') }
+foreach ($path in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $bundle $path) -PathType Leaf)) {
         throw "missing bundle file: $path"
     }

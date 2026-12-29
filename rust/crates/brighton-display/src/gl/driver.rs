@@ -621,6 +621,16 @@ struct Spent {
     since: Option<Instant>,
 }
 
+/// The last image the guest presented to the host display, kept as a handle
+/// so `brighton_session_frame` can read the real UI back on demand.
+#[derive(Clone, Copy)]
+struct PresentedFrame {
+    context: u32,
+    key: u32,
+    width: u32,
+    height: u32,
+}
+
 pub struct BrightonIOSGL<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> {
     cpu: C,
     backend: B,
@@ -656,6 +666,7 @@ pub struct BrightonIOSGL<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> {
     ios3_drawables: HashMap<u32, IOS3Drawable>,
     ios3_records: HashMap<u32, (u32, u32)>,
     ios3_surfaces: HashMap<u64, IOS3Surface>,
+    latest_presented: Option<PresentedFrame>,
 }
 
 impl<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> BrightonIOSGL<C, B, I> {
@@ -707,7 +718,38 @@ impl<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> BrightonIOSGL<C, B, I> {
             ios3_drawables: HashMap::new(),
             ios3_records: HashMap::new(),
             ios3_surfaces: HashMap::new(),
+            latest_presented: None,
         }
+    }
+
+    /// Reads the last frame the guest presented as tightly packed BGRA8
+    /// (host display order, top row first), when the backend supports image
+    /// readback. Returns `None` before the first presentation or on failure.
+    pub fn read_latest_frame(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        let presented = self.latest_presented?;
+        let (width, height) = (presented.width, presented.height);
+        if width == 0 || height == 0 || width > 4096 || height > 4096 {
+            return None;
+        }
+        let stride = width.checked_mul(4)?;
+        let count = (stride as usize).checked_mul(height as usize)?;
+        if count > 64 << 20 {
+            return None;
+        }
+        let mut pixels = vec![0u8; count];
+        let status = self.backend.image_read(
+            presented.context,
+            presented.key,
+            &mut pixels,
+            stride,
+            width,
+            height,
+            1, // BRIGHTON_GL_IMAGE_BGRA
+        );
+        if status != 0 {
+            return None;
+        }
+        Some((width, height, pixels))
     }
 
     pub fn set_did_present(&mut self, callback: impl FnMut() + 'static) {
@@ -2991,6 +3033,12 @@ impl<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> BrightonIOSGL<C, B, I> {
             ));
             return self.finish(0);
         }
+        self.latest_presented = Some(PresentedFrame {
+            context: id,
+            key: drawable.key,
+            width: drawable.width,
+            height: drawable.height,
+        });
         let window = drawable.window;
         let Some(swapped) = self
             .ios_call
@@ -3135,6 +3183,16 @@ impl<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> BrightonIOSGL<C, B, I> {
             self.note(format!("presenting IOSurface {key} failed with {status}"));
         } else {
             self.statistics.shown += 1;
+            let width = client[8];
+            let height = client[9];
+            if width != 0 && height != 0 {
+                self.latest_presented = Some(PresentedFrame {
+                    context,
+                    key,
+                    width,
+                    height,
+                });
+            }
             if let Some(callback) = self.did_present.as_mut() {
                 callback();
             }

@@ -62,3 +62,23 @@ class WindowsRuntimeTests(unittest.TestCase):
             package.writestr("Brighton/runtime/WINMM.dll", b"")
         with self.assertRaisesRegex(ValueError, "WINMM"):
             check(archive)
+
+    def make_zip(self, names):
+        archive = self.dest / "bundle.zip"
+        with zipfile.ZipFile(archive, "w") as package:
+            for name in names:
+                package.writestr(f"Brighton/runtime/{name}", b"")
+        return archive
+
+    def test_rust_desktop_zip_needs_no_swift_runtime(self):
+        check(self.make_zip(["brighton-desktop.exe", "libegl.dll", "libglesv2.dll"]))
+        check(self.make_zip(["brighton-desktop.exe", "libegl.dll", "libglesv2.dll",
+                             "brighton_core.dll"]))
+        with self.assertRaisesRegex(ValueError, "brighton-desktop.exe"):
+            check(self.make_zip(["libegl.dll", "libglesv2.dll"]))
+
+    def test_tool_bundle_requires_both_tools_without_swift_runtime(self):
+        base = ["brighton-desktop.exe", "libegl.dll", "libglesv2.dll"]
+        with self.assertRaisesRegex(ValueError, "brightondisktool.exe"):
+            check(self.make_zip(base + ["brightoniosprep.exe"]))
+        check(self.make_zip(base + ["brightoniosprep.exe", "brightondisktool.exe"]))

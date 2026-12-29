@@ -64,6 +64,9 @@ impl TranslationSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranslatedBlock {
     pub rust: bool,
+    /// true when `words` are x86-64 machine-code bytes (relocations use byte
+    /// offsets) rather than AArch64 instruction words
+    pub native_x64: bool,
     pub words: Vec<u32>,
     pub relocations: Vec<Relocation>,
     pub link_slots: Vec<usize>,
@@ -83,6 +86,27 @@ impl TranslatedBlock {
     pub fn place(&self, start: usize, placed: &mut [u32]) {
         assert!(placed.len() >= self.words.len());
         placed[..self.words.len()].copy_from_slice(&self.words);
+        if self.native_x64 {
+            // indices are bytes of the block, targets bytes of the region;
+            // `start` is the region word offset (bytes = start * 4)
+            let bytes =
+                unsafe { core::slice::from_raw_parts_mut(placed.as_mut_ptr() as *mut u8, placed.len() * 4) };
+            let base = start * 4;
+            let put = |bytes: &mut [u8], offset: usize, value: u32| {
+                bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            };
+            for relocation in &self.relocations {
+                match *relocation {
+                    Relocation::Branch { index, target } => {
+                        put(bytes, index, (target as u32).wrapping_sub((base + index + 4) as u32));
+                    }
+                    Relocation::Slot { index, local } => {
+                        put(bytes, index, (base + local) as u32);
+                    }
+                }
+            }
+            return;
+        }
         for relocation in &self.relocations {
             match *relocation {
                 Relocation::Branch { index, target } => {

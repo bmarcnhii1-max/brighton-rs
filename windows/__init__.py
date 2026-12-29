@@ -1,7 +1,9 @@
+import glob
 import os
 import re
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -13,6 +15,26 @@ RUNTIME = re.compile(
 
 def runtime_dll(name):
     return name.lower() in REDIST or RUNTIME.fullmatch(name) is not None
+
+
+@lru_cache(maxsize=1)
+def dumpbin():
+    found = shutil.which("dumpbin")
+    if found:
+        return found
+    # plain shells without a developer prompt still have the Visual Studio install
+    bases = [Path(os.environ[key]) for key in ("ProgramFiles(x86)", "ProgramFiles") if os.environ.get(key)]
+    patterns = [
+        "Microsoft Visual Studio/*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe",
+        "Microsoft Visual Studio/*/*/VC/Tools/MSVC/*/bin/Hostarm64/arm64/dumpbin.exe",
+        "Microsoft Visual Studio/*/*/VC/Tools/MSVC/*/bin/Hostx86/x86/dumpbin.exe",
+    ]
+    for base in bases:
+        for pattern in patterns:
+            matches = sorted(glob.glob(str(base / pattern)))
+            if matches:
+                return matches[-1]
+    return "dumpbin"
 
 
 def windows_libraries(binaries, search, dest):
@@ -35,9 +57,10 @@ def windows_libraries(binaries, search, dest):
     for dll in dest.iterdir():
         if dll.suffix.lower() == ".dll" and not runtime_dll(dll.name):
             raise ValueError(f"unexpected Windows DLL {dll.name}, use a clean output directory")
+    tool = dumpbin()
     while pending:
         binary = pending.pop()
-        output = subprocess.check_output(["dumpbin", "/nologo", "/dependents", binary], text=True)
+        output = subprocess.check_output([tool, "/nologo", "/dependents", binary], text=True)
         for name in re.findall(r"^\s+(\S+\.dll)\s*$", output, re.I | re.M):
             key = name.lower()
             if key in copied or not runtime_dll(name):

@@ -215,6 +215,49 @@ impl GLCPU for SessionGlCpu {
         Some(address)
     }
 
+    /// Native host GL pointers must be real host addresses, not guest virtual
+    /// ones: walk every touched page through the MMU and require the physical
+    /// backing to be one contiguous host RAM region.
+    fn contiguous_host_span(
+        &mut self,
+        address: u32,
+        count: usize,
+        access: GlAccess,
+    ) -> Option<u64> {
+        if count == 0 || u64::from(address) + count as u64 > (1u64 << 32) {
+            return None;
+        }
+        let mut cpu = self.cpu.borrow_mut();
+        let permission = cpu_access(access);
+        let mut done = 0usize;
+        let mut first: Option<u64> = None;
+        while done < count {
+            let cursor = address.wrapping_add(done as u32);
+            let offset = (cursor & 0xFFF) as usize;
+            let run = (count - done).min(0x1000 - offset);
+            let physical = cpu.translated_address(cursor, permission).ok()?;
+            let region = cpu.memory.fast_path_region(physical)?;
+            if physical < region.region_base_address {
+                return None;
+            }
+            let delta = u64::from(physical - region.region_base_address);
+            if delta + run as u64 > region.region_length as u64 {
+                return None;
+            }
+            let host = (region.pointer as u64).checked_add(delta)?;
+            match first {
+                None => first = Some(host),
+                Some(base) => {
+                    if host != base.checked_add(done as u64)? {
+                        return None;
+                    }
+                }
+            }
+            done += run;
+        }
+        first
+    }
+
     fn read_span_u32(&mut self, token: u32, offset: usize) -> Option<u32> {
         let address = token.checked_add(offset as u32)?;
         self.cpu.borrow_mut().read_data(address, 4).ok()

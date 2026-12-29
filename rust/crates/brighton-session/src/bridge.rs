@@ -26,6 +26,7 @@ pub struct Status {
     pub virtual_time: u64,
     pub touch_diagnostics: String,
     pub storage_error: Option<String>,
+    pub jit_available: bool,
 }
 
 #[derive(Debug, Clone, Default)]

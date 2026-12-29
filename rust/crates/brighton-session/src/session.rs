@@ -28,7 +28,7 @@ use brighton_boot::{
     IOSMemoryLayout, PreparationError, SoC,
 };
 use brighton_cpu::armv7::{Access as CpuAccess, Cpu};
-use brighton_cpu_dbt::dbt_engine::Statistics as DbtStatistics;
+use brighton_cpu_dbt::dbt_engine::{RunResult as DbtRunResult, Statistics as DbtStatistics};
 use brighton_display::device::{
     BrightonDevice as DisplayDevice, BrightonFirmware, BrightonSoC,
 };
@@ -63,6 +63,7 @@ use brighton_platform::{
 use crate::bridge::{
     BridgeHandle, BridgeReceiver, BridgeShared, Command, DisplayInfo, Status,
 };
+use crate::dbt_session::{CodeWatchBus, DbtSession, DbtShared};
 use crate::gl_session::{self, SessionGl};
 use crate::network_link::{
     BrightonNetworkError, BrightonNetworkLink, NetworkBackend,
@@ -636,6 +637,7 @@ pub struct EmulationSession {
     requested_frame_rate: Arc<AtomicI32>,
     bridge: Option<Arc<BridgeShared>>,
     bridge_receiver: Option<BridgeReceiver>,
+    last_bridge_status: u64,
     state: State,
     run_loop_has_started: bool,
     run_loop_has_finished: bool,
@@ -643,11 +645,11 @@ pub struct EmulationSession {
     storage_flush_error: Option<String>,
     retired: u64,
     virtual_time: u64,
-    touch_diagnostics: String,
     network: Option<Rc<RefCell<BrightonNetworkLink>>>,
     statistic_values: Vec<Statistic>,
     table_text: String,
     pace_anchor: Option<(u64, u64)>,
+    dbt: Option<DbtSession>,
 }
 
 enum BreakAction {
@@ -733,8 +735,25 @@ impl EmulationSession {
         ]);
         let shared_memory: SharedMemory = Rc::new(RefCell::new(bus.clone()));
         let shared_bus = SharedBus(bus.clone());
-
-        let cpu = Cpu::new(Box::new(shared_bus.clone()));
+        let dbt_shared = if crate::dbt_session::dbt_requested() {
+            let ram_base = IOSMemoryLayout::RAM_PHYSICAL_BASE;
+            let ram_pointer = bus
+                .fast_path_region_shared(ram_base)
+                .map(|region| region.pointer as u64)
+                .unwrap_or(0);
+            Some(Rc::new(RefCell::new(DbtShared::new(
+                ram_base,
+                ram_bytes as u32,
+                ram_pointer,
+            ))))
+        } else {
+            None
+        };
+        let cpu_memory: Box<dyn MemoryBus> = match &dbt_shared {
+            Some(shared) => Box::new(CodeWatchBus::new(bus.clone(), shared.clone())),
+            None => Box::new(shared_bus.clone()),
+        };
+        let cpu = Cpu::new(cpu_memory);
         let cpu = Rc::new(RefCell::new(cpu));
 
         let diagnostics: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
@@ -936,6 +955,17 @@ impl EmulationSession {
                 cpu.breakpoints.extend(disk.profile.stops());
             }
         }
+        // A disk prepared for the desktop adapter launches brighton_netd_desktop,
+        // which reserves utun control unit 64 and expects the ifnet allocator to
+        // name it en0. Without the allocator hook that daemon exits at startup and
+        // never opens the UART, even when the stock daemon is not selected; the
+        // hook only matches unit 64, so it is harmless for the stock daemon too.
+        let desktop_link_hook = desktop_link
+            || (network
+                && device.identifier == "iPod4,1"
+                && BrightonDesktopLink::supports(kernel, |name| {
+                    KernelEntries::symbols(kernel, &[name]).get(name).copied()
+                }));
         let hook_context = Rc::new(RefCell::new(HookContext::with_memory(
             SessionGuestMemory { cpu: cpu.clone() },
         )));
@@ -943,7 +973,7 @@ impl EmulationSession {
             let mut ctx = hook_context.borrow_mut();
             IOSAccommodations::install(&mut ctx);
             let call = BrightonIOSCall::install(&mut ctx);
-            if desktop_link {
+            if desktop_link_hook {
                 let diagnostics = diagnostics.clone();
                 BrightonDesktopLink::install(&mut ctx, move |message| {
                     record_diagnostic(&diagnostics, message);
@@ -1020,7 +1050,7 @@ impl EmulationSession {
             let mut cpu = cpu.borrow_mut();
             cpu.breakpoints.insert(brighton_hooks::RETURN_ADDRESS);
         }
-        if desktop_link {
+        if desktop_link_hook {
             hook_addresses.insert(BrightonDesktopLink::ALLOCATOR);
         }
         if collecting_data() {
@@ -1077,6 +1107,10 @@ impl EmulationSession {
         } else {
             None
         };
+        let dbt = match dbt_shared {
+            Some(shared) => DbtSession::new(cpu.clone(), shared, None),
+            None => None,
+        };
 
         Ok(Self {
             cpu,
@@ -1121,6 +1155,7 @@ impl EmulationSession {
             requested_frame_rate: Arc::new(AtomicI32::new(60)),
             bridge: None,
             bridge_receiver: None,
+            last_bridge_status: 0,
             state: State::Running,
             run_loop_has_started: false,
             run_loop_has_finished: false,
@@ -1128,11 +1163,11 @@ impl EmulationSession {
             storage_flush_error: None,
             retired: 0,
             virtual_time: 0,
-            touch_diagnostics: String::new(),
             network: network_link,
             statistic_values: Vec::new(),
             table_text: String::new(),
             pace_anchor: None,
+            dbt,
         })
     }
 
@@ -1222,6 +1257,7 @@ impl EmulationSession {
             virtual_time: self.virtual_time,
             touch_diagnostics: touch,
             storage_error: self.storage_flush_error.clone(),
+            jit_available: self.dbt.is_some(),
         };
         let shared = Arc::new(BridgeShared::new(command_sender, status, frame));
         self.bridge = Some(shared.clone());
@@ -1256,6 +1292,7 @@ impl EmulationSession {
             virtual_time,
             touch_diagnostics: touch,
             storage_error: self.storage_flush_error.clone(),
+            jit_available: self.dbt.is_some(),
         });
     }
 
@@ -1287,6 +1324,7 @@ impl EmulationSession {
             }
             commands
         };
+        let had_commands = !commands.is_empty();
         for command in commands {
             match command {
                 Command::Forward {
@@ -1322,7 +1360,7 @@ impl EmulationSession {
                         if frame.len() != size {
                             frame.resize(size, 0);
                         }
-                        self.display.copy_current_frame(&mut frame);
+                        self.fill_display_frame(&mut frame);
                         DisplayInfo {
                             boot_screen: self.display.shows_boot_screen(),
                             panel_lit: self.display.is_lit(),
@@ -1343,17 +1381,11 @@ impl EmulationSession {
                 }
             }
         }
-        let input: Vec<(InputEvent, Instant)> = {
-            let mut queue = self
-                .pending_input
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            queue.drain(..).collect()
-        };
-        if !input.is_empty() {
-            self.apply_input(&input);
+        let now = host_uptime_nanoseconds();
+        if had_commands || now.wrapping_sub(self.last_bridge_status) >= 1_000_000 {
+            self.update_status();
+            self.last_bridge_status = now;
         }
-        self.update_status();
     }
 
     /// Publishes the final status, frame and queued diagnostics before the
@@ -1391,6 +1423,7 @@ impl EmulationSession {
             virtual_time,
             touch_diagnostics: touch,
             storage_error: self.storage_flush_failure_description(),
+            jit_available: self.dbt.is_some(),
         });
     }
 
@@ -1406,8 +1439,8 @@ impl EmulationSession {
             state: self.state.clone(),
             retired_instructions: self.retired,
             virtual_time: self.virtual_time,
-            touch_diagnostics: self.touch_diagnostics.clone(),
-            jit_available: false,
+            touch_diagnostics: self.platform.touch.borrow().diagnostics(),
+            jit_available: self.dbt.is_some(),
         }
     }
 
@@ -1756,7 +1789,7 @@ impl EmulationSession {
             self.work_timing.busy_nanoseconds(),
             self.work_timing.forgiven_lags(),
             self.work_timing.forgiven_lag_nanoseconds(),
-            None,
+            self.dbt.as_ref().map(|dbt| dbt.statistics()),
             panel_lit,
             &hook_statistics,
         );
@@ -1774,8 +1807,6 @@ impl EmulationSession {
         };
         self.retired = retired;
         self.virtual_time = virtual_time;
-        let touch = self.platform.touch.borrow().diagnostics();
-        self.touch_diagnostics = touch;
     }
 
     fn apply_input(&mut self, input: &[(InputEvent, Instant)]) {
@@ -1932,10 +1963,34 @@ impl EmulationSession {
             }
             if now.wrapping_sub(last_statistics) >= 5_000_000_000 {
                 last_statistics = now;
-                self.record_diagnostic(format!(
-                    "jit totals: retired={} (interpreter)",
-                    self.cpu.borrow().retired_instruction_count
-                ));
+                let (retired, pc, thumb) = {
+                    let cpu = self.cpu.borrow();
+                    (
+                        cpu.retired_instruction_count,
+                        cpu.registers[15],
+                        cpu.cpsr.thumb_state(),
+                    )
+                };
+                let message = match self.dbt.as_ref() {
+                    Some(dbt) => {
+                        let stats = dbt.statistics();
+                        format!(
+                            "jit totals: retired={} pc={pc:08x} thumb={} blocks={} rust_blocks={} flushes={} evictions={} deopts={} interpreted={} tlb_refilled={} tlb_declined={}",
+                            retired,
+                            u8::from(thumb),
+                            stats.blocks_translated,
+                            stats.rust_blocks_translated,
+                            stats.flushes,
+                            stats.cache_evictions,
+                            stats.deopts,
+                            stats.interpreted_in_place,
+                            stats.tlb_refilled,
+                            stats.tlb_declined
+                        )
+                    }
+                    None => format!("jit totals: retired={retired} pc={pc:08x} thumb={} (interpreter)", u8::from(thumb)),
+                };
+                self.record_diagnostic(message);
             }
             let (virtual_time, idle_blocked) = {
                 let cpu = self.cpu.borrow();
@@ -2045,6 +2100,26 @@ impl EmulationSession {
         }
     }
 
+    /// Copies the frame most recently presented by the guest. With a host GL
+    /// driver that is the real UI image read back from the host GL bridge;
+    /// before any presentation it is the guest display scanout (boot logo).
+    fn fill_display_frame(&mut self, frame: &mut [u8]) {
+        let latest = match self.gl.as_ref() {
+            Some(gl) => gl.borrow_mut().read_latest_frame(),
+            None => None,
+        };
+        if let Some((width, height, pixels)) = latest {
+            if width as usize == self.device.panel_width
+                && height as usize == self.device.panel_height
+                && frame.len() >= pixels.len()
+            {
+                frame[..pixels.len()].copy_from_slice(&pixels);
+                return;
+            }
+        }
+        self.display.copy_current_frame(frame);
+    }
+
     fn sync_cpu_from_platform(&mut self) {
         let irq = self.platform_state.irq_asserted.get();
         let fiq = self.platform_state.fiq_asserted.get();
@@ -2055,12 +2130,106 @@ impl EmulationSession {
         cpu.next_device_event_at = next;
     }
 
+    /// Runs translated blocks when the CPU state allows it. `None` asks the
+    /// caller to interpret this chunk (no engine, MMU off, IT block, ... or
+    /// the first instruction is not translatable).
+    fn refresh_dbt_stops(&mut self) {
+        if let Some(dbt) = self.dbt.as_mut() {
+            dbt.refresh_stop_addresses();
+        }
+    }
+
+    fn sync_cpu_tlb(&mut self) {
+        if let Some(dbt) = self.dbt.as_mut() {
+            dbt.sync_cpu_tlb();
+        }
+    }
+
+    fn try_dbt(&mut self, chunk: usize, deadline: u64) -> Option<usize> {
+        if self.dbt.is_none() {
+            return None;
+        }
+        self.cpu.borrow_mut().hit_breakpoint = None;
+        let eligible = {
+            let cpu = self.cpu.borrow();
+            cpu.it_state == 0
+                && cpu.mmu_enabled()
+                && !cpu.idle_blocked
+                && cpu.last_error.is_none()
+        };
+        if !eligible {
+            return None;
+        }
+        {
+            let mut cpu = self.cpu.borrow_mut();
+            cpu.service_devices_and_interrupts();
+        }
+        let eligible = {
+            let cpu = self.cpu.borrow();
+            cpu.it_state == 0
+                && cpu.mmu_enabled()
+                && !cpu.idle_blocked
+                && cpu.last_error.is_none()
+        };
+        if !eligible {
+            return None;
+        }
+        let at_stop = {
+            let cpu = self.cpu.borrow();
+            let pc = cpu.registers.pc();
+            cpu.breakpoints.contains(&pc) || cpu.native_functions.contains_key(&pc)
+        };
+        if at_stop {
+            return None;
+        }
+        let before = self.cpu.borrow().retired_instruction_count;
+        let result = self.dbt.as_mut()?.run(chunk as u64);
+        match result {
+            DbtRunResult::NotTranslated => None,
+            DbtRunResult::Ran => {
+                let mut cpu = self.cpu.borrow_mut();
+                let delta = cpu.retired_instruction_count.wrapping_sub(before) as usize;
+                let pc = cpu.registers.pc();
+                if cpu.breakpoints.contains(&pc) {
+                    cpu.hit_breakpoint = Some(pc);
+                }
+                Some(delta.max(1))
+            }
+            DbtRunResult::Deopted => {
+                let mut delta = self.cpu.borrow().retired_instruction_count.wrapping_sub(before) as usize;
+                let run_instruction = {
+                    let cpu = self.cpu.borrow();
+                    cpu.virtual_time() < deadline && cpu.last_error.is_none()
+                };
+                if run_instruction {
+                    self.sync_cpu_tlb();
+                    let mut cpu = self.cpu.borrow_mut();
+                    cpu.step();
+                    cpu.retired_instruction_count =
+                        cpu.retired_instruction_count.wrapping_add(1);
+                    delta += 1;
+                    let pc = cpu.registers.pc();
+                    if cpu.breakpoints.contains(&pc) {
+                        cpu.hit_breakpoint = Some(pc);
+                    }
+                }
+                Some(delta)
+            }
+        }
+    }
+
     fn run_cpu(&mut self, max_units: usize, deadline: u64) -> Result<usize, State> {
         const CHUNK_UNITS: usize = 32_768;
+        const FALLBACK_UNITS: usize = 64;
+        const SERVICE_UNITS: usize = 65_536;
+        let mut fallback_units = FALLBACK_UNITS;
+        let mut next_service = SERVICE_UNITS;
         let mut units = 0usize;
-        let mut restore_breakpoint: Option<u32> = None;
         while units < max_units {
-            self.service_bridge();
+            if units >= next_service {
+                self.service_bridge();
+                next_service = units.saturating_add(SERVICE_UNITS);
+            }
             if self.stop_requested.load(Ordering::SeqCst) {
                 break;
             }
@@ -2087,19 +2256,36 @@ impl EmulationSession {
                 .min(usize::try_from(to_event).unwrap_or(usize::MAX))
                 .min(usize::try_from(to_deadline).unwrap_or(usize::MAX))
                 .max(1);
-            let started = {
-                let mut cpu = self.cpu.borrow_mut();
-                cpu.run_for(chunk, deadline)
-            };
-            if let Some(address) = restore_breakpoint.take() {
-                if self.hook_context.borrow().has_native(address) {
-                    self.cpu.borrow_mut().breakpoints.insert(address);
+            let dbt_result = self.try_dbt(chunk, deadline);
+            let started = match dbt_result {
+                Some(started) => {
+                    fallback_units = FALLBACK_UNITS;
+                    started
                 }
-            }
+                None => {
+                    self.sync_cpu_tlb();
+                    // When a block cannot be translated or the CPU is briefly
+                    // ineligible (for example inside an IT block or at a page
+                    // boundary), interpret a short slice so the next chunk can
+                    // go back to translated code. If the CPU stays ineligible
+                    // (MMU off, untranslatable region), grow the slice back to
+                    // the full chunk so fallback execution stays amortized.
+                    let slice = chunk.min(fallback_units);
+                    let ran = {
+                        let mut cpu = self.cpu.borrow_mut();
+                        cpu.run_for(slice, deadline)
+                    };
+                    if ran >= slice && slice < chunk {
+                        fallback_units = (fallback_units * 2).min(chunk);
+                    }
+                    ran
+                }
+            };
             if started > 0 {
                 units += started;
             }
             if self.ios_reset.get() {
+                self.sync_cpu_tlb();
                 let (pc, lr, sp) = {
                     let cpu = self.cpu.borrow();
                     (cpu.registers[15], cpu.registers[14], cpu.registers[13])
@@ -2127,6 +2313,7 @@ impl EmulationSession {
                 (cpu.hit_breakpoint, cpu.last_error.clone())
             };
             if let Some(address) = hit {
+                self.sync_cpu_tlb();
                 let is_hook = self.hook_context.borrow().has_native(address);
                 if is_hook {
                     let pc_before = self.cpu.borrow().registers[15];
@@ -2135,6 +2322,7 @@ impl EmulationSession {
                             && self.hook_addresses.remove(&address)
                         {
                             self.cpu.borrow_mut().breakpoints.remove(&address);
+                            self.refresh_dbt_stops();
                         }
                         self.sync_gl_presentation();
                         if handled {
@@ -2148,11 +2336,21 @@ impl EmulationSession {
                             }
                             units += 1;
                         } else if self.cpu.borrow().registers[15] == pc_before {
-                            self.cpu.borrow_mut().breakpoints.remove(&address);
-                            restore_breakpoint = Some(address);
+                            // The native hook declined this instruction. Keep
+                            // its breakpoint and stop address in place and run
+                            // just this instruction directly instead of
+                            // dropping/re-adding the breakpoint (which would
+                            // invalidate the page's translated blocks).
+                            let mut cpu = self.cpu.borrow_mut();
+                            cpu.hit_breakpoint = None;
+                            cpu.step();
+                            cpu.retired_instruction_count =
+                                cpu.retired_instruction_count.wrapping_add(1);
+                            units += 1;
                         }
                     } else {
                         self.cpu.borrow_mut().breakpoints.remove(&address);
+                        self.refresh_dbt_stops();
                     }
                 } else {
                     match self.handle_kernel_breakpoint(address)? {
@@ -2181,6 +2379,7 @@ impl EmulationSession {
     }
 
     fn handle_kernel_breakpoint(&mut self, address: u32) -> Result<BreakAction, State> {
+        self.sync_cpu_tlb();
         if let Some(cpu_power) = self.cpu_power.as_mut() {
             if address == cpu_power.sleep_loop() {
                 cpu_power.enter_sleep();
@@ -2210,11 +2409,13 @@ impl EmulationSession {
         }
         if self.entries.memory_device_add == Some(address) {
             self.cpu.borrow_mut().breakpoints.remove(&address);
+            self.refresh_dbt_stops();
             self.redirect_memory_device();
             return Ok(BreakAction::Continue);
         }
         if self.entries.shared_region == Some(address) {
             self.cpu.borrow_mut().breakpoints.remove(&address);
+            self.refresh_dbt_stops();
             self.handle_shared_region();
             return Ok(BreakAction::Continue);
         }
@@ -2267,6 +2468,7 @@ impl EmulationSession {
             return Err(State::Panicked(message));
         }
         self.cpu.borrow_mut().breakpoints.remove(&address);
+        self.refresh_dbt_stops();
         Ok(BreakAction::Continue)
     }
 
@@ -2392,6 +2594,7 @@ impl EmulationSession {
                 cpu.breakpoints.insert(address);
             }
         }
+        self.refresh_dbt_stops();
     }
 
     fn invoke_native_hook(&mut self, address: u32) -> Option<bool> {

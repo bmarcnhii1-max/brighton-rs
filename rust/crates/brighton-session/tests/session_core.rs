@@ -166,7 +166,11 @@ fn session_lifecycle_runs_synthetic_kernel_and_shuts_down() {
     let mut session = fixture.session(SessionOptions::default()).expect("session");
     assert_eq!(session.snapshot().state, State::Running);
     assert_eq!(session.device.identifier, "iPod4,1");
-    assert!(!session.snapshot().jit_available);
+    let expected_jit = cfg!(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ));
+    assert_eq!(session.snapshot().jit_available, expected_jit);
     let finished = Rc::new(Cell::new(0u32));
     let finished_handle = finished.clone();
     session.on_finish = Some(Box::new(move |state| {
@@ -511,7 +515,11 @@ fn runtime_abi_creates_starts_snapshots_and_destroys_synthetic_session() {
     }
     assert_eq!(state, BRIGHTON_IOS_SHUT_DOWN);
     assert_eq!(retired, 2);
-    assert_eq!(jit, 0);
+    let expected_jit = i32::from(cfg!(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    )));
+    assert_eq!(jit, expected_jit);
     unsafe {
         assert_eq!(
             brighton_session_snapshot(token + 1, &mut state, &mut retired, &mut virtual_time, &mut jit),

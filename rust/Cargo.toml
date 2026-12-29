@@ -15,11 +15,14 @@ members = [
     "crates/brighton-hooks",
     "crates/brighton-cpu",
     "crates/brighton-cpu-dbt",
+    "crates/brighton-cpu-dbt-x64",
     "crates/brighton-boot",
     "crates/brighton-host",
     "crates/brighton-session",
     "crates/brighton-core",
+    "crates/brighton-host-gl",
     "crates/brighton-jit",
+    "crates/brighton-tools",
 ]
 
 [workspace.package]

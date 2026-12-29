@@ -26,6 +26,7 @@ use crate::translation_queue::{
 };
 
 pub const TABLE_SETS: usize = 1 << 17;
+const HOT_ENTRIES: usize = 1 << 11;
 const QUEUE_LIMIT: usize = 256;
 const MAX_COUNTED_BLOCKS: usize = 1 << 21;
 const TALLY_LIMIT: usize = 400_000;
@@ -77,6 +78,8 @@ pub trait DbtCpu {
     fn mark_asid_used(&mut self);
     fn flush_tlb(&mut self);
     fn note_tlb_invalidated(&mut self);
+    /// Flush any CPU-side TLB state deferred while translated code ran.
+    fn flush_pending_tlb(&mut self) {}
     fn withhold_write_hosts(&mut self, physical_page: u32);
     fn restore_write_hosts(&mut self, physical_page: u32);
     fn tlb_generation(&self) -> u64;
@@ -93,6 +96,32 @@ pub trait DbtCpu {
     fn tlb_pages_address(&self, bank: usize) -> u64 {
         bank as u64
     }
+    /// host pointer, physical base and length of guest RAM, for the x64 TLB
+    fn ram_host(&self) -> Option<(u64, u32, u32)> {
+        None
+    }
+    fn code_page_bitmap_address(&self) -> u64 {
+        0
+    }
+    fn used_asids_address(&self) -> u64 {
+        0
+    }
+    /// code pages written by the last interpreted step; the engine discards
+    /// the translations made from them
+    fn take_written_code_pages(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
+    /// Fast physical access for device/MMIO pages handled by the in-place
+    /// interpreter without synchronizing the whole CPU state.
+    fn read_device_word(&mut self, _physical_address: u32, _width: u32) -> Option<u64> {
+        None
+    }
+    fn write_device_word(&mut self, _physical_address: u32, _width: u32, _value: u64) -> bool {
+        false
+    }
+    /// called around a native entry so a host CPU wrapper can sync state
+    fn prepare_run(&mut self) {}
+    fn finish_run(&mut self) {}
     fn step(&mut self) {}
     /// test hook so integration tests can downcast to their CPU model
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -156,10 +185,50 @@ pub struct HostExecutionState<'a> {
     pub tlb_state: &'a mut TlbState,
     pub cpu: &'a mut dyn DbtCpu,
     pub region: &'a dyn JitMemory,
+    /// the owning `DBTEngine`, for translated code calling back into
+    /// `interpret_in_place` and `run_snippet`
+    pub engine: *mut DBTEngine,
+}
+
+/// Where a host backend placed the shared runtime in the code region.
+#[derive(Clone, Debug, Default)]
+pub struct HostRuntime {
+    pub entry: usize,
+    pub dispatch: usize,
+    pub dispatch_link: usize,
+    pub exit: usize,
+    pub interpret: usize,
+    pub refill_thunks: Vec<usize>,
+    pub length: usize,
+}
+
+/// Host function pointers the context exposes to translated code.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HostHelpers {
+    pub interpret: u64,
+    pub fallback: u64,
+    pub snippet: u64,
+    pub refill: u64,
 }
 
 pub trait HostBackend: Send {
     fn enter(&mut self, state: HostExecutionState<'_>);
+
+    fn helpers(&self) -> HostHelpers {
+        HostHelpers::default()
+    }
+
+    /// Emits the host runtime into the code region and returns its layout.
+    /// `None` asks the engine to emit the AArch64 runtime instead.
+    fn runtime(&mut self, _region: &dyn JitMemory) -> Option<HostRuntime> {
+        None
+    }
+
+    /// Address translated code runs at, when it differs from the region's
+    /// write offset (dual-mapped executable alias).
+    fn executable_base(&self) -> usize {
+        0
+    }
 }
 
 pub struct NullHost;
@@ -245,12 +314,6 @@ pub enum RunResult {
     Deopted,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct TableEntry {
-    key: u64,
-    code: usize,
-}
-
 #[derive(Clone, Debug)]
 pub struct BlockRecord {
     pub offset: usize,
@@ -273,6 +336,11 @@ fn table_index(virtual_key: u32) -> usize {
     ((virtual_key ^ (virtual_key >> 15)) & (TABLE_SETS as u32 - 1)) as usize
 }
 
+fn hot_index(key: u64) -> usize {
+    let mixed = (key as u32) ^ ((key >> 32) as u32);
+    ((mixed.wrapping_mul(0x9E37_79B1)) >> 21) as usize & (HOT_ENTRIES - 1)
+}
+
 fn prepared_index(key: u64) -> usize {
     (((key >> 2) ^ (key >> 8) ^ (key >> 44)) & 63) as usize
 }
@@ -282,7 +350,10 @@ pub struct DBTEngine {
     region: Box<dyn JitMemory>,
     host: Box<dyn HostBackend>,
     pub context: EngineContext,
-    table: HashMap<usize, [TableEntry; 2]>,
+    /// flat dispatch table the generated runtime reads (4 u64 words per set)
+    table_memory: Vec<u64>,
+    /// small direct-mapped cache of recently looked-up translations
+    hot_cache: Vec<(u64, usize)>,
     entry_stub: usize,
     read_fpcr_offset: Option<usize>,
     write_fpcr_offset: Option<usize>,
@@ -314,6 +385,8 @@ pub struct DBTEngine {
     keys_by_page: HashMap<u32, Vec<u64>>,
     keys_by_virtual_page: HashMap<u32, Vec<u64>>,
     slot_owners: HashMap<usize, u64>,
+    /// link slots of x86-64 blocks (byte offsets, jmp rel32 patching)
+    slot_native_x64: HashSet<usize>,
     links_into: HashMap<u64, Vec<usize>>,
     ever_translated: HashSet<u64>,
     code_page_bitmap: Vec<u64>,
@@ -330,6 +403,10 @@ pub struct DBTEngine {
     snippet_table: HashMap<u32, (usize, u32)>,
 }
 
+/// Makes a fresh block compiler; the flag asks for successor collection.
+pub type CompilerFactory =
+    Box<dyn Fn(bool) -> RustBlockTranslator + Send + Sync>;
+
 impl DBTEngine {
     pub fn new(
         cpu: Box<dyn DbtCpu>,
@@ -338,7 +415,19 @@ impl DBTEngine {
         cache_bytes: Option<usize>,
         options: EngineOptions,
     ) -> Option<Self> {
+        Self::new_with_compiler(cpu, region, host, cache_bytes, options, None)
+    }
+
+    pub fn new_with_compiler(
+        cpu: Box<dyn DbtCpu>,
+        region: Box<dyn JitMemory>,
+        host: Box<dyn HostBackend>,
+        cache_bytes: Option<usize>,
+        options: EngineOptions,
+        compiler_factory: Option<CompilerFactory>,
+    ) -> Option<Self> {
         let (ram_base, ram_length) = cpu.ram_range()?;
+        let factory = compiler_factory.map(Arc::new);
         let ram_pages = (ram_length >> 12) as usize;
         let cache_limit = cache_bytes
             .unwrap_or(region.size())
@@ -353,7 +442,8 @@ impl DBTEngine {
             region,
             host,
             context: EngineContext::new(),
-            table: HashMap::new(),
+            table_memory: vec![0u64; TABLE_SETS * 4],
+            hot_cache: vec![(0, 0); HOT_ENTRIES],
             entry_stub: 0,
             read_fpcr_offset: None,
             write_fpcr_offset: None,
@@ -367,7 +457,10 @@ impl DBTEngine {
             ),
             refill_thunks: Vec::new(),
             translation_queue: None,
-            compiler: RustBlockTranslator::new(false),
+            compiler: match &factory {
+                Some(make) => make(false),
+                None => RustBlockTranslator::new(false),
+            },
             settings: Arc::new(TranslationSettings::new(
                 HashSet::new(),
                 HashMap::new(),
@@ -399,6 +492,7 @@ impl DBTEngine {
             keys_by_page: HashMap::new(),
             keys_by_virtual_page: HashMap::new(),
             slot_owners: HashMap::new(),
+            slot_native_x64: HashSet::new(),
             links_into: HashMap::new(),
             ever_translated: HashSet::new(),
             code_page_bitmap: vec![0; (ram_pages + 63) / 64],
@@ -425,7 +519,10 @@ impl DBTEngine {
         engine.high_water = engine.runtime_end;
         engine.rebuild_settings();
         if engine.options.async_translation {
-            let mut worker = RustBlockTranslator::new(true);
+            let mut worker = match &factory {
+                Some(make) => make(true),
+                None => RustBlockTranslator::new(true),
+            };
             let queue = TranslationQueue::new(Box::new(move |request: TranslationRequest| {
                 Self::make_block(
                     request.virtual_address,
@@ -439,8 +536,9 @@ impl DBTEngine {
             engine.translation_queue = Some(queue);
         }
         let registers_address = engine.cpu.registers_address();
+        let table_address = engine.table_memory.as_mut_ptr() as u64;
         engine.context.store_u64(Context::REGISTERS, registers_address);
-        engine.context.store_u64(Context::TABLE, 0);
+        engine.context.store_u64(Context::TABLE, table_address);
         engine.context.store_u64(Context::TLB, 0);
         engine.context.store_u64(Context::REFILL_HELPER, 0);
         engine.context.store_u64(Context::ENGINE, 0);
@@ -479,6 +577,17 @@ impl DBTEngine {
     // ---- runtime emission -------------------------------------------------
 
     fn emit_runtime(&mut self) {
+        if let Some(layout) = self.host.runtime(self.region.as_ref()) {
+            self.entry_stub = layout.entry;
+            self.dispatch_word = layout.dispatch;
+            self.dispatch_link_word = layout.dispatch_link;
+            self.exit_word = layout.exit;
+            self.interpret_word = layout.interpret;
+            self.refill_thunks = layout.refill_thunks;
+            self.runtime_end = (layout.length + 63) & !63;
+            self.cursor = self.runtime_end;
+            return;
+        }
         self.emit_a64_runtime();
     }
 
@@ -696,34 +805,55 @@ impl DBTEngine {
 
     fn install(&mut self, key: u64, code: usize) {
         let index = table_index(key as u32);
-        let entry = self.table.entry(index).or_insert([TableEntry::default(); 2]);
-        if entry[0].key != 0 {
-            entry[1] = entry[0];
+        let base = index * 4;
+        if self.table_memory[base] != 0 {
+            let previous_key = self.table_memory[base];
+            let previous_code = self.table_memory[base + 1];
+            self.table_memory[base + 2] = previous_key;
+            self.table_memory[base + 3] = previous_code;
         }
-        entry[0] = TableEntry { key, code };
+        self.table_memory[base] = key;
+        self.table_memory[base + 1] = (self.host.executable_base() + code) as u64;
+        let hot = hot_index(key);
+        self.hot_cache[hot] = (key, code);
     }
 
     fn uninstall(&mut self, key: u64) {
+        let hot = hot_index(key);
+        if self.hot_cache[hot].0 == key {
+            self.hot_cache[hot] = (0, 0);
+        }
         let index = table_index(key as u32);
-        if let Some(entry) = self.table.get_mut(&index) {
-            if entry[0].key == key {
-                entry[0] = TableEntry::default();
-            } else if entry[1].key == key {
-                entry[1] = TableEntry::default();
-            }
+        let base = index * 4;
+        if self.table_memory[base] == key {
+            self.table_memory[base] = 0;
+            self.table_memory[base + 1] = 0;
+        } else if self.table_memory[base + 2] == key {
+            self.table_memory[base + 2] = 0;
+            self.table_memory[base + 3] = 0;
         }
     }
 
-    fn lookup_table(&self, key: u64) -> Option<usize> {
+    fn lookup_table(&mut self, key: u64) -> Option<usize> {
+        let hot = hot_index(key);
+        let (hot_key, hot_code) = self.hot_cache[hot];
+        if hot_key == key {
+            return Some(hot_code);
+        }
         let index = table_index(key as u32);
-        let entry = self.table.get(&index)?;
-        if entry[0].key == key {
-            return Some(entry[0].code);
+        let base = index * 4;
+        let executable = self.host.executable_base() as u64;
+        let code = if self.table_memory[base] == key {
+            Some(self.table_memory[base + 1].wrapping_sub(executable) as usize)
+        } else if self.table_memory[base + 2] == key {
+            Some(self.table_memory[base + 3].wrapping_sub(executable) as usize)
+        } else {
+            None
+        };
+        if let Some(code) = code {
+            self.hot_cache[hot] = (key, code);
         }
-        if entry[1].key == key {
-            return Some(entry[1].code);
-        }
-        None
+        code
     }
 
     // ---- banks and context syncing ---------------------------------------
@@ -748,7 +878,8 @@ impl DBTEngine {
         }
         self.tlb_state.privileged = if user { 0 } else { 1 };
         for kind in 0..3 {
-            let bank = kind + privilege;
+            // each access kind has two banks (privileged then user): 0/1 read, 2/3 write, 4/5 execute
+            let bank = kind * 2 + privilege;
             self.tlb_state.tags_address[kind] = self.cpu.tlb_tags_address(bank);
             self.tlb_state.pages_address[kind] = self.cpu.tlb_pages_address(bank);
             self.tlb_state.hosts_address[kind] = self.cpu.tlb_hosts_address(bank);
@@ -756,6 +887,7 @@ impl DBTEngine {
     }
 
     pub fn run(&mut self, budget: u64) -> RunResult {
+        self.cpu.prepare_run();
         let has_results = self.translation_queue.as_ref().map_or(false, |queue| queue.has_results());
         if has_results {
             self.collect_finished();
@@ -778,6 +910,7 @@ impl DBTEngine {
                 if self.options.profile_interpreted || self.options.time_interpreted {
                     self.note_interpreted(pc, thumb, 0);
                 }
+                self.cpu.finish_run();
                 return RunResult::NotTranslated;
             }
         };
@@ -821,6 +954,7 @@ impl DBTEngine {
         self.context.store_u32(Context::RUST_INTERPRETED, 0);
 
         let entry_offset = self.entry_stub;
+        let engine_ptr: *mut DBTEngine = self;
         let state = HostExecutionState {
             entry_offset,
             code_offset: code,
@@ -828,6 +962,7 @@ impl DBTEngine {
             tlb_state: &mut self.tlb_state,
             cpu: self.cpu.as_mut(),
             region: self.region.as_ref(),
+            engine: engine_ptr,
         };
         self.host.enter(state);
         self.statistics.entries += 1;
@@ -837,12 +972,12 @@ impl DBTEngine {
         self.statistics.interpreted_in_place += u64::from(rust_interpreted);
         self.statistics.tlb_refilled = self.tlb_state.refilled;
         self.statistics.tlb_declined = self.tlb_state.declined;
-
         let reason = self.context.load_u32(Context::EXIT_REASON) as usize;
         self.statistics.exit_reasons[reason.min(4)] += 1;
         if reason == 4 {
             let slot = self.context.load_u32(Context::LINK_SLOT) as usize;
-            let target = self.context.load_u64(Context::LINK_TARGET) as usize;
+            let target = (self.context.load_u64(Context::LINK_TARGET) as usize)
+                .wrapping_sub(self.host.executable_base());
             let key = self.context.load_u64(Context::LINK_KEY);
             self.link(slot, target, key);
         }
@@ -864,21 +999,29 @@ impl DBTEngine {
                 let thumb = self.cpu.thumb();
                 self.note_interpreted(pc, thumb, 1);
             }
+            self.cpu.finish_run();
             return RunResult::Deopted;
         }
+        self.cpu.finish_run();
         RunResult::Ran
     }
 
     fn sync_in(&mut self) {
-        let helper: u64 = if self.options.rust_interpreter
+        let use_rust = self.options.rust_interpreter
             && !self.options.time_interpreted
-            && !self.options.profile_interpreted
-        {
-            1
+            && !self.options.profile_interpreted;
+        let helpers = self.host.helpers();
+        if helpers.interpret != 0 || helpers.fallback != 0 {
+            let interpret = if use_rust { helpers.interpret } else { helpers.fallback };
+            self.context.store_u64(Context::INTERPRET_HELPER, interpret);
+            self.context
+                .store_u64(Context::SWIFT_INTERPRET_HELPER, helpers.fallback);
+            self.context
+                .store_u64(Context::SNIPPET_HELPER, helpers.snippet);
         } else {
-            0
-        };
-        self.context.store_u64(Context::INTERPRET_HELPER, helper);
+            let helper: u64 = if use_rust { 1 } else { 0 };
+            self.context.store_u64(Context::INTERPRET_HELPER, helper);
+        }
         let system: u32 = u32::from(self.cpu.mmu_enabled())
             | (u32::from(self.cpu.irq_asserted()) << 1)
             | (u32::from(self.cpu.fiq_asserted()) << 2);
@@ -945,6 +1088,18 @@ impl DBTEngine {
 
     // ---- interpreted in place --------------------------------------------
 
+    pub fn read_device_word(&mut self, physical_address: u32, width: u32) -> Option<u64> {
+        self.cpu.read_device_word(physical_address, width)
+    }
+
+    pub fn write_device_word(&mut self, physical_address: u32, width: u32, value: u64) -> bool {
+        self.cpu.write_device_word(physical_address, width, value)
+    }
+
+    pub fn sync_cpu_tlb(&mut self) {
+        self.cpu.flush_pending_tlb();
+    }
+
     pub fn interpret_in_place(&mut self, expected_next: u32) -> u32 {
         if !self.options.time_interpreted {
             return self.interpret_in_place_untimed(expected_next);
@@ -994,6 +1149,10 @@ impl DBTEngine {
         let walks_before = self.cpu.page_walks();
         let splits_before = self.cpu.split_accesses();
         self.cpu.step();
+        let written = self.cpu.take_written_code_pages();
+        for page in written {
+            self.code_was_written(page);
+        }
         if self.options.time_interpreted {
             if self.cpu.bus_accesses() != bus_before {
                 self.statistics.interpreted_device += 1;
@@ -1083,9 +1242,13 @@ impl DBTEngine {
             return None;
         }
         if let Some(compiler) = compiler {
-            if counter_address.is_none() {
+            let rust_only = compiler.requires_rust_blocks();
+            if rust_only || counter_address.is_none() {
                 if let Some(block) = compiler.translate(virtual_address, thumb, page, settings) {
                     return Some(block);
+                }
+                if rust_only {
+                    return None;
                 }
             }
         }
@@ -1111,6 +1274,7 @@ impl DBTEngine {
         let words = emitter.finish();
         Some(TranslatedBlock {
             rust: false,
+            native_x64: false,
             words,
             relocations: emitter.relocations.clone(),
             link_slots: emitter.link_slots.clone(),
@@ -1252,12 +1416,12 @@ impl DBTEngine {
             }
         }
         let start = self.cursor / 4;
+        let native_x64 = block.native_x64;
         let placed = block.placed(start);
-        let mut bytes = Vec::with_capacity(placed.len() * 4);
-        for word in &placed {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        self.region.write_bytes(self.cursor, &bytes);
+        let bytes = unsafe {
+            std::slice::from_raw_parts(placed.as_ptr() as *const u8, placed.len() * 4)
+        };
+        self.region.write_bytes(self.cursor, bytes);
         let code = self.cursor;
         self.cursor = (self.cursor + block.words.len() * 4 + 15) & !15;
         self.high_water = self.high_water.max(self.cursor);
@@ -1277,7 +1441,22 @@ impl DBTEngine {
                 instructions: block.instructions,
             });
         }
-        let link_slots: Vec<usize> = block.link_slots.iter().map(|slot| slot + start).collect();
+        let link_slots: Vec<usize> = block
+            .link_slots
+            .iter()
+            .map(|slot| {
+                if native_x64 {
+                    slot + start * 4
+                } else {
+                    slot + start
+                }
+            })
+            .collect();
+        if native_x64 {
+            for &slot in &link_slots {
+                self.slot_native_x64.insert(slot);
+            }
+        }
         (code, link_slots, block.successors)
     }
 
@@ -1523,9 +1702,16 @@ impl DBTEngine {
         if known != Some(code) {
             return;
         }
-        let delta = (code / 4) as i64 - slot as i64;
-        let word = 0x1400_0000 | ((delta as u32) & 0x03FF_FFFF);
-        self.region.write_bytes(slot * 4, &word.to_le_bytes());
+        if self.slot_native_x64.contains(&slot) {
+            // jmp rel32 at the slot's byte offset
+            let rel = (code as u32).wrapping_sub((slot + 5) as u32);
+            self.region
+                .write_bytes(slot, &[0xE9, rel as u8, (rel >> 8) as u8, (rel >> 16) as u8, (rel >> 24) as u8]);
+        } else {
+            let delta = (code / 4) as i64 - slot as i64;
+            let word = 0x1400_0000 | ((delta as u32) & 0x03FF_FFFF);
+            self.region.write_bytes(slot * 4, &word.to_le_bytes());
+        }
         if let Some(old) = self.slot_targets.insert(slot, key) {
             if let Some(list) = self.links_into.get_mut(&old) {
                 list.retain(|&value| value != slot);
@@ -1553,12 +1739,17 @@ impl DBTEngine {
                     continue;
                 }
             }
-            self.region.write_bytes(slot * 4, &0x1400_0001u32.to_le_bytes());
+            if self.slot_native_x64.contains(&slot) {
+                self.region.write_bytes(slot, &[0xE9, 0, 0, 0, 0]);
+            } else {
+                self.region.write_bytes(slot * 4, &0x1400_0001u32.to_le_bytes());
+            }
             self.statistics.unlinks += 1;
         }
         let owned: Vec<usize> = self.slots_by_key.remove(&key).unwrap_or_default();
         for slot in owned {
             self.slot_owners.remove(&slot);
+            self.slot_native_x64.remove(&slot);
             if let Some(target) = self.slot_targets.remove(&slot) {
                 if let Some(list) = self.links_into.get_mut(&target) {
                     list.retain(|&value| value != slot);
@@ -1610,11 +1801,17 @@ impl DBTEngine {
 
     /// discards every translation for an explicit reset or detailed block profiling
     pub fn flush(&mut self) {
-        self.table.clear();
+        for word in &mut self.table_memory {
+            *word = 0;
+        }
+        for entry in &mut self.hot_cache {
+            *entry = (0, 0);
+        }
         self.translations.clear();
         self.keys_by_page.clear();
         self.keys_by_virtual_page.clear();
         self.slot_owners.clear();
+        self.slot_native_x64.clear();
         self.links_into.clear();
         self.slots_by_key.clear();
         self.slot_targets.clear();
@@ -1694,6 +1891,17 @@ impl DBTEngine {
         if let Some(code) = self.lookup_table(key) {
             return Some(code);
         }
+        self.code_at_slow(pc, thumb, physical, page, key)
+    }
+
+    fn code_at_slow(
+        &mut self,
+        pc: u32,
+        thumb: bool,
+        physical: u32,
+        page: u32,
+        key: u64,
+    ) -> Option<usize> {
         if let Some(known) = self.translations.get(&key).copied() {
             if let Some(code) = known {
                 self.install(key, code);

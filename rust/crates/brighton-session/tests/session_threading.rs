@@ -171,6 +171,13 @@ fn create_session(fixture: &Fixture, error: &mut [c_char; 512]) -> u64 {
     }
 }
 
+fn expected_jit() -> i32 {
+    i32::from(cfg!(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    )))
+}
+
 fn snapshot(token: u64) -> (i32, u64, u64, i32) {
     let mut state = -1;
     let mut retired = 0;
@@ -235,13 +242,13 @@ fn start_returns_immediately_and_stop_joins_while_commands_remain_safe() {
 
     let (state, _, _, jit) = snapshot(token);
     assert_eq!(state, BRIGHTON_IOS_RUNNING);
-    assert_eq!(jit, 0);
+    assert_eq!(jit, expected_jit());
     std::thread::sleep(Duration::from_millis(30));
     let (state, retired, virtual_time, jit) = snapshot(token);
     assert_eq!(state, BRIGHTON_IOS_RUNNING);
     assert!(retired > 0, "emulation thread did not run");
     assert!(virtual_time >= retired);
-    assert_eq!(jit, 0);
+    assert_eq!(jit, expected_jit());
 
     // Input queued from the frontend while the thread runs and delivered to
     // the platform (the touch diagnostics report the received touch).
@@ -338,7 +345,7 @@ fn start_returns_immediately_and_stop_joins_while_commands_remain_safe() {
     );
     let (state, _, _, jit) = snapshot(token);
     assert_eq!(state, BRIGHTON_IOS_STOPPED);
-    assert_eq!(jit, 0);
+    assert_eq!(jit, expected_jit());
     assert_eq!(
         input(token, 3, 0, 0.0, 0.0, 1),
         BRIGHTON_SESSION_STATE
@@ -443,7 +450,7 @@ fn statistics_messages_and_errors_are_available_under_a_running_thread() {
     let (state, retired, _, jit) = snapshot(token);
     assert_eq!(state, BRIGHTON_IOS_RUNNING);
     assert!(retired > 0);
-    assert_eq!(jit, 0);
+    assert_eq!(jit, expected_jit());
     let mut frame = vec![0u8; 640 * 960 * 4];
     assert_eq!(
         unsafe { brighton_session_frame(token, frame.as_mut_ptr(), frame.len()) },
@@ -470,7 +477,7 @@ fn invalid_tokens_and_states_are_rejected_before_start() {
     assert_ne!(token, 0);
     let (state, retired, virtual_time, jit) = snapshot(token);
     assert_eq!(state, BRIGHTON_IOS_STOPPED);
-    assert_eq!((retired, virtual_time, jit), (0, 0, 0));
+    assert_eq!((retired, virtual_time, jit), (0, 0, expected_jit()));
     assert_eq!(brighton_session_start(token + 1), BRIGHTON_SESSION_STALE);
     assert_eq!(
         input(token, 0, 0, 1.0, 1.0, 0),

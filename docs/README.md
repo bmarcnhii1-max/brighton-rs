@@ -4,6 +4,7 @@ brighton boots the ios kernel, runs armv7 code and models the devices the kernel
 
 ## build and run
 
+- [rust engine cutover, verification and Swift removal checklist](rust-cutover.md)
 - [build, tests and abi](hosts/build.md)
 - [meow panel, disks and app installs](hosts/desktop.md)
 - [standalone flutter console](hosts/flutter.md)

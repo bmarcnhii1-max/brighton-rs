@@ -30,8 +30,10 @@ in actions. tags ending in `-stable` mark stable releases.
 
 ## android
 
-use jdk 17, android sdk 35, an android swift sdk configured with its
-`setup-android-sdk.sh`, and the rust `aarch64-linux-android` target. set
+the android native core still uses the Swift/legacy build during the
+transition (see [rust cutover](../rust-cutover.md)). use jdk 17, android sdk
+35, an android swift sdk configured with its `setup-android-sdk.sh`, and the
+rust `aarch64-linux-android` target. set
 `BRIGHTON_NDK` and `BRIGHTON_OPENSSL` as described in the
 [native build guide](build.md#android-native-build). put `apksigner` and
 `zipalign` from android build-tools on your path. on linux arm64, follow
@@ -51,28 +53,35 @@ on arm64.
 install the [linux runtime dependencies](../../linux/README.md) and the
 flutter linux build dependencies, including cmake, ninja and gtk 3
 development headers. use a system with egl and opengl es 3.1 for launch.
+the desktop runtime is the Rust engine by default.
 
 `bash scripts/package_linux.sh`
 
-extract the archive and run `./brighton` from the extracted directory.
+set `BRIGHTON_DESKTOP_ONLY=1` to omit the Rust CLI tools. extract the archive
+and run `./brighton` from the extracted directory.
 
 ## macos
 
 install xcode and rust. set `BRIGHTON_GRAPHICS` to an ANGLE sdk for the
 host architecture as described in the [macos runtime guide](../../macos/README.md).
+the desktop runtime is the Rust engine by default.
 
 `bash scripts/package_macos.sh`
 
-the dmg contains an ad hoc signed app for local testing. developer id
-distribution requires signing and notarization.
+set `BRIGHTON_DESKTOP_ONLY=1` to omit the Rust CLI tools. the dmg contains an
+ad hoc signed app for local testing. developer id distribution requires
+signing and notarization.
 
 ## windows
 
 use native developer powershell 7.4 or newer. install the
 [windows runtime dependencies](../../windows/README.md) and visual studio
 with the desktop development with c++ workload. set `BRIGHTON_GRAPHICS`
-and `BRIGHTON_ZLIB` to the native ANGLE and zlib sdks.
+and `BRIGHTON_ZLIB` to the native ANGLE and zlib sdks. the desktop runtime is
+the Rust engine by default.
 
 `pwsh -File scripts/package_windows.ps1`
 
-extract the entire zip and run `brighton.exe` from the extracted directory.
+pass `-DesktopOnly` to omit the Rust CLI tools; the default Rust build needs no
+Swift toolchain or Swift runtime DLLs. extract the entire zip and run
+`brighton.exe` from the extracted directory.

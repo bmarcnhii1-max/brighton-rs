@@ -45,6 +45,21 @@ pub trait GLCPU {
     /// in host memory; returns an opaque token naming the span.
     fn contiguous_span(&mut self, address: u32, count: usize, access: Access) -> Option<u32>;
 
+    /// Validate the same span and return its host virtual address when the
+    /// backend can promise it stays contiguous in host memory for the whole
+    /// duration of the native call (`BRIGHTON_GL_READ_SPAN`). The default
+    /// falls back to `contiguous_span`, which backends that hand pointers to
+    /// native code should override.
+    fn contiguous_host_span(
+        &mut self,
+        address: u32,
+        count: usize,
+        access: Access,
+    ) -> Option<u64> {
+        self.contiguous_span(address, count, access)
+            .map(u64::from)
+    }
+
     /// Read a 32-bit word from a token returned by `contiguous_span`
     /// (default: unsupported, for backends that only validate spans).
     fn read_span_u32(&mut self, token: u32, offset: usize) -> Option<u32> {
@@ -227,13 +242,14 @@ impl BrightonIOSGLMemory {
             let Some(bytes) = bytes else {
                 return -9;
             };
-            let Some(token) = cpu.contiguous_span(address, count as usize, Access::Read) else {
-                return -9;
-            };
             if bytes.len() < core::mem::size_of::<u64>() {
                 return -9;
             }
-            bytes[..8].copy_from_slice(&u64::from(token).to_le_bytes());
+            let Some(host) = cpu.contiguous_host_span(address, count as usize, Access::Read)
+            else {
+                return -9;
+            };
+            bytes[..8].copy_from_slice(&host.to_le_bytes());
             return 0;
         }
         if count == 0 {
@@ -350,6 +366,69 @@ impl<C: GLCPU> GLMemoryTransfer for MemoryTransfer<'_, C> {
     ) -> i32 {
         self.memory
             .transfer(self.cpu, access, address, bytes, count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CPU that can hand out a real contiguous host pointer for READ_SPAN.
+    struct HostCpu {
+        bytes: Vec<u8>,
+    }
+
+    impl GLCPU for HostCpu {
+        fn register(&self, _index: usize) -> u32 {
+            0
+        }
+        fn set_register(&mut self, _index: usize, _value: u32) {}
+        fn context_id(&self) -> u32 {
+            0
+        }
+        fn begin(&mut self) {}
+        fn read32(&mut self, _address: u32) -> Option<u32> {
+            None
+        }
+        fn span(&mut self, address: u32, count: usize, _access: Access) -> bool {
+            count <= 0x1000 - (address & 0xFFF) as usize
+                && (address as usize).checked_add(count).is_some_and(|end| end <= self.bytes.len())
+        }
+        fn read(&mut self, _address: u32, _dst: &mut [u8]) -> bool {
+            false
+        }
+        fn write(&mut self, _address: u32, _src: &[u8]) -> bool {
+            false
+        }
+        fn contiguous_span(&mut self, _address: u32, _count: usize, _access: Access) -> Option<u32> {
+            None
+        }
+        fn contiguous_host_span(
+            &mut self,
+            address: u32,
+            count: usize,
+            _access: Access,
+        ) -> Option<u64> {
+            if count == 0 || (address as usize).checked_add(count)? > self.bytes.len() {
+                return None;
+            }
+            Some(self.bytes.as_ptr() as u64 + address as u64)
+        }
+    }
+
+    #[test]
+    fn read_span_writes_the_host_pointer() {
+        let mut cpu = HostCpu {
+            bytes: vec![0x11; 0x2000],
+        };
+        let base = cpu.bytes.as_ptr() as u64;
+        let mut memory = BrightonIOSGLMemory::new();
+        let mut host = [0u8; 8];
+        assert_eq!(memory.transfer(&mut cpu, 4, 0x1010, Some(&mut host), 64), 0);
+        assert_eq!(u64::from_le_bytes(host), base + 0x1010);
+        host = [0u8; 8];
+        assert_eq!(memory.transfer(&mut cpu, 4, 0x2000, Some(&mut host), 4), -9);
+        assert_eq!(host, [0u8; 8]);
     }
 }
 

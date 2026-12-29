@@ -52,6 +52,9 @@ jobs:
           python-version: '3.12'
       - if: matrix.host == 'windows'
         uses: ilammy/msvc-dev-cmd@v1
+      # Swift is only installed for the two still-Swift CLI tools
+      # (BrightonIOSPrep/BrightonDiskTool); the desktop engine is Rust.
+      # Remove these setup steps once tools/ios-prep and tools/disk-tool are ported.
       - if: matrix.host == 'linux' && matrix.arch == 'arm64'
         run: |
           cd "$RUNNER_TEMP"
@@ -78,13 +81,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang ninja-build cmake pkg-config libgtk-3-dev libssl-dev zlib1g-dev libegl-dev libgles-dev patchelf lld liblzma-dev libgl1-mesa-dri
           make BRIGHTON_HOST_CC=clang frame-test ios-gl-es30-test
+          cargo test --locked --release -p brighton-core --manifest-path rust/Cargo.toml
           cargo test --locked --release --manifest-path core/rust/Cargo.toml --features std
+          bash scripts/build_core_rust.sh host
+          export BRIGHTON_ENGINE=rust
           export BRIGHTON_CC="$(command -v clang)" BRIGHTON_SWIFTC="$(command -v swiftc)"
           export CC=/usr/bin/clang CXX=/usr/bin/clang++
           bash scripts/package_linux.sh
       - if: matrix.host == 'macos'
         run: |
           export BRIGHTON_GRAPHICS="$RUNNER_TEMP/angle"
+          export BRIGHTON_ENGINE=rust
+          cargo test --locked --release -p brighton-core --manifest-path rust/Cargo.toml
+          bash scripts/build_core_rust.sh host
           python3 scripts/ci_angle.py macos-${{ matrix.arch }} "$BRIGHTON_GRAPHICS"
           bash scripts/package_macos.sh
       - if: matrix.host == 'windows'
@@ -101,13 +110,18 @@ jobs:
           if ($libs[0].Name -ne 'z.lib') {
             Copy-Item $libs[0].FullName "$env:BRIGHTON_ZLIB\lib\z.lib"
           }
-          $env:BRIGHTON_CC = Join-Path (Split-Path (Get-Command swiftc.exe).Source) clang.exe
+          cargo test --locked --release -p brighton-core --manifest-path rust/Cargo.toml
+          ./scripts/build_core_rust.ps1
+          $clang = (Get-Command clang.exe -ErrorAction SilentlyContinue).Source
+          if (-not $clang) { $clang = Join-Path (Split-Path (Get-Command swiftc.exe).Source) clang.exe }
+          $env:BRIGHTON_CC = $clang
           $sources = @(Get-ChildItem app/native/*.c | ForEach-Object { $_.FullName })
           $angle = $env:BRIGHTON_GRAPHICS
           & $env:BRIGHTON_CC -std=gnu99 -Iapp/native -Icore/session "-I$angle/include" @sources tests/ios_gl_es30_test.c "$angle/lib/libEGL.lib" "$angle/lib/libGLESv2.lib" -o "$angle/bin/ios-gl-test.exe"
           $env:ANGLE_DEFAULT_PLATFORM = 'd3d11-warp'
           & "$angle/bin/ios-gl-test.exe"
           Remove-Item Env:ANGLE_DEFAULT_PLATFORM
+          $env:BRIGHTON_ENGINE = 'rust'
           ./scripts/package_windows.ps1
       - if: matrix.host == 'android'
         uses: actions/setup-java@v4
@@ -120,6 +134,8 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
       - if: matrix.host == 'android'
         run: |
+          # Android native core still uses the Swift build until scripts/build_core_android.sh
+          # is switched to scripts/build_core_rust.sh android (see docs/rust-cutover.md).
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
           export BRIGHTON_NDK="$ANDROID_HOME/ndk/28.2.13676358"
           llvm="$BRIGHTON_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"

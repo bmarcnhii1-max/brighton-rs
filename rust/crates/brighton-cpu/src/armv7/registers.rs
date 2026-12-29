@@ -221,6 +221,58 @@ impl Registers {
     pub fn shared_r8_to_r12(&self) -> [u32; 5] {
         self.shared_bank
     }
+
+    /// Writes the register block in the raw 768-byte layout shared with
+    /// `core/rust` translated code and the DBT context (r0-r15, banked
+    /// sp/lr/spsr, presence masks and the FIQ/shared r8-r12 copies).
+    pub(crate) fn export_raw(&self, out: &mut [u8]) {
+        out.fill(0);
+        let put = |bytes: &mut [u8], offset: usize, value: u32| {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        for index in 0..16 {
+            put(out, index * 4, self.gpr[index]);
+        }
+        for index in 0..32 {
+            put(out, 328 + index * 4, self.banked_sp[index]);
+            put(out, 456 + index * 4, self.banked_lr[index]);
+            put(out, 584 + index * 4, self.saved_status[index]);
+        }
+        for index in 0..3 {
+            put(out, 712 + index * 4, self.bank_presence[index]);
+        }
+        for index in 0..5 {
+            put(out, 724 + index * 4, self.fiq_bank[index]);
+            put(out, 744 + index * 4, self.shared_bank[index]);
+        }
+    }
+
+    /// Replaces the register state from the raw 768-byte layout.
+    pub(crate) fn import_raw(&mut self, input: &[u8]) {
+        let get = |bytes: &[u8], offset: usize| -> u32 {
+            u32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])
+        };
+        for index in 0..16 {
+            self.gpr[index] = get(input, index * 4);
+        }
+        for index in 0..32 {
+            self.banked_sp[index] = get(input, 328 + index * 4);
+            self.banked_lr[index] = get(input, 456 + index * 4);
+            self.saved_status[index] = get(input, 584 + index * 4);
+        }
+        for index in 0..3 {
+            self.bank_presence[index] = get(input, 712 + index * 4);
+        }
+        for index in 0..5 {
+            self.fiq_bank[index] = get(input, 724 + index * 4);
+            self.shared_bank[index] = get(input, 744 + index * 4);
+        }
+    }
 }
 
 impl Default for Registers {

@@ -14,6 +14,12 @@ pub trait JitMemory: Send + Sync {
     fn write_bytes(&self, offset: usize, bytes: &[u8]);
     fn read_bytes(&self, offset: usize, len: usize) -> Vec<u8>;
 
+    /// Base of the executable view of the region, when it is real executable
+    /// memory rather than a plain buffer.
+    fn executable_base(&self) -> Option<*mut u8> {
+        None
+    }
+
     fn read_u32(&self, offset: usize) -> u32 {
         let bytes = self.read_bytes(offset, 4);
         u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])

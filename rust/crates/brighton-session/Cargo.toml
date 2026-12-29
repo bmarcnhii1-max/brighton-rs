@@ -18,5 +18,6 @@ brighton-display = { path = "../brighton-display" }
 brighton-hooks = { path = "../brighton-hooks" }
 brighton-cpu = { path = "../brighton-cpu" }
 brighton-cpu-dbt = { path = "../brighton-cpu-dbt" }
+brighton-cpu-dbt-x64 = { path = "../brighton-cpu-dbt-x64" }
 brighton-boot = { path = "../brighton-boot" }
 brighton-host = { path = "../brighton-host" }

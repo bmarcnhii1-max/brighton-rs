@@ -1,7 +1,7 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use brighton_platform::SerialLink;
+use brighton_platform::{S5L8930XUART, SerialLink};
 use brighton_session::{
     BrightonNetworkError, BrightonNetworkLink, CNetworkBackend, MemoryNetworkBackend,
     NetworkBackend,
@@ -111,6 +111,77 @@ fn c_backend_creates_link_and_opens_a_host_listener() {
         std::net::TcpListener::bind(("127.0.0.1", bound)).is_ok(),
         "forwarded port should be released with the link"
     );
+}
+
+struct SharedBackend(Rc<RefCell<MemoryNetworkBackend>>);
+
+impl NetworkBackend for SharedBackend {
+    fn write(&mut self, bytes: &[u8]) -> usize {
+        self.0.borrow_mut().write(bytes)
+    }
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        self.0.borrow_mut().read(buffer)
+    }
+    fn open_forward(
+        &mut self,
+        host_port: u16,
+        ios_port: u16,
+        lan: bool,
+    ) -> Result<u16, BrightonNetworkError> {
+        self.0.borrow_mut().open_forward(host_port, ios_port, lan)
+    }
+    fn statistics(&self) -> brighton_session::BrightonNetStatistics {
+        self.0.borrow().statistics()
+    }
+}
+
+#[test]
+fn uart_and_network_link_loop_slip_bytes_in_both_directions() {
+    let backend = Rc::new(RefCell::new(MemoryNetworkBackend::new()));
+    let link = Rc::new(RefCell::new(BrightonNetworkLink::with_backend(
+        Box::new(SharedBackend(backend.clone())),
+        || {},
+    )));
+    let line = Rc::new(Cell::new(false));
+    let observed = line.clone();
+    let mut uart = S5L8930XUART::new(move |asserted| observed.set(asserted));
+    uart.set_link(link);
+
+    // The device tree patch must leave flow control working: no bytes reach
+    // the fifo until the driver enables receive mode and rts/auto flow.
+    let incoming = [0xC0u8, 0x45, 0x00, 0x00, 0x3C, 0xC0];
+    backend.borrow_mut().push_incoming(&incoming);
+    uart.service();
+    assert_eq!(uart.read_register(S5L8930XUART::FIFO_STATUS) & 0xF, 0);
+    assert!(!line.get());
+
+    uart.write_register(
+        0x405 | 0x1880,
+        S5L8930XUART::CONTROL,
+    );
+    uart.write_register(0x11, S5L8930XUART::MODEM_CONTROL);
+    assert_eq!(uart.read_register(S5L8930XUART::FIFO_STATUS) & 0xF, incoming.len() as u32);
+    assert_eq!(uart.read_register(S5L8930XUART::STATUS) & 0x11, 0x11);
+    assert!(line.get());
+
+    let mut received = Vec::new();
+    for _ in 0..incoming.len() {
+        received.push(uart.read_register(S5L8930XUART::RECEIVE_BUFFER) as u8);
+    }
+    assert_eq!(received, incoming);
+    // Acknowledging the receive timeout drops the line once the fifo is empty.
+    assert_eq!(uart.read_register(S5L8930XUART::STATUS) & 0x10, 0x10);
+    uart.write_register(0x10, S5L8930XUART::STATUS);
+    assert!(!line.get());
+
+    // Guest bytes written to the transmitter reach the host backend verbatim.
+    let outgoing = [0xC0u8, 0x60, 0x00, 0x00, 0x3C, 0xC0];
+    for byte in outgoing {
+        uart.write_register(u32::from(byte), S5L8930XUART::TRANSMIT_HOLDING);
+    }
+    assert_eq!(backend.borrow().written(), outgoing);
+    assert_eq!(backend.borrow().statistics().packets_from_ios, outgoing.len() as u64);
+    assert_eq!(uart.read_register(S5L8930XUART::FIFO_STATUS) & 0xF0, 0);
 }
 
 #[test]

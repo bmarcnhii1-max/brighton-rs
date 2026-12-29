@@ -183,6 +183,34 @@ impl Cpu {
         }
     }
 
+    /// Writes the whole register file (r0-r15, D0-D31, FPSCR/FPEXC and the
+    /// banked words) in the 768-byte layout shared with translated code.
+    pub fn export_raw_registers(&self, out: &mut [u8]) {
+        assert!(out.len() >= 768);
+        let out = &mut out[..768];
+        self.registers.export_raw(out);
+        for index in 0..32 {
+            let value = self.neon.get(index).to_le_bytes();
+            out[64 + index * 8..64 + index * 8 + 8].copy_from_slice(&value);
+        }
+        out[320..324].copy_from_slice(&self.fpscr.to_le_bytes());
+        out[324..328].copy_from_slice(&self.fpexc.to_le_bytes());
+    }
+
+    /// Restores the register file from the 768-byte layout.
+    pub fn import_raw_registers(&mut self, input: &[u8]) {
+        assert!(input.len() >= 768);
+        let input = &input[..768];
+        self.registers.import_raw(input);
+        for index in 0..32 {
+            let mut bytes = [0u8; 8];
+            bytes.copy_from_slice(&input[64 + index * 8..64 + index * 8 + 8]);
+            self.neon.set(index, u64::from_le_bytes(bytes));
+        }
+        self.fpscr = u32::from_le_bytes([input[320], input[321], input[322], input[323]]);
+        self.fpexc = u32::from_le_bytes([input[324], input[325], input[326], input[327]]);
+    }
+
     pub fn virtual_time(&self) -> u64 {
         self.retired_instruction_count
             .wrapping_add(self.idle_instructions_skipped)
@@ -357,7 +385,7 @@ impl Cpu {
     // Device / interrupt servicing
     // ---------------------------------------------------------------------
 
-    fn service_devices_and_interrupts(&mut self) {
+    pub fn service_devices_and_interrupts(&mut self) {
         if self.virtual_time() >= self.next_device_event_at {
             let vt = self.virtual_time();
             if let Some(handler) = self.device_event_handler.as_mut() {

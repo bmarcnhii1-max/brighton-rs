@@ -467,16 +467,7 @@ fn main() {
             println!("statistics ({count_out}):");
             for (index, value) in values.iter().take(lines.len().min(count_out)).enumerate() {
                 let name = lines[index].split('\t').next().unwrap_or("");
-                if matches!(
-                    name,
-                    "engine.retired"
-                        | "engine.virtual_time"
-                        | "engine.panel_lit"
-                        | "engine.blocks"
-                        | "engine.idle_ns"
-                        | "engine.busy_ns"
-                ) || name.starts_with("hook.")
-                {
+                if name.starts_with("hook.") || name.starts_with("engine.") {
                     println!("  {name}={value}");
                 }
             }

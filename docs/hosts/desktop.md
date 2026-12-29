@@ -21,15 +21,15 @@ on windows, keep `curl.exe` and the openssh client on path. the bundle supplies 
 
 ## use the workspace checkout
 
-on linux, **Settings → Brighton → Source** can point to the brighton checkout. from the meow root, set the checkout and swift executable in the environment.
+on linux, **Settings → Brighton → Source** can point to the brighton checkout. from the meow root, set the checkout in the environment.
 
 ```bash
 export MEOW_BRIGHTON_ROOT="$(cd ../../brighton && pwd)"
-export BRIGHTON_SWIFT=/path/to/swift
+# BRIGHTON_SWIFT is only needed for the legacy `--engine swift` fallback
 cargo run --manifest-path gui/Cargo.toml --release --locked -- --brighton
 ```
 
-with this checkout selected, meow runs `make desktop` if it needs to build the host tools. the host needs swift, a c toolchain, egl and gles headers and libraries, python 3, dpkg-deb, curl and openssh. the swift setting takes the `swift` executable.
+with this checkout selected, meow runs `make desktop` if it needs to build the host tools. `make desktop` now defaults to the Rust engine (`rust/Cargo.toml`, `brighton-core`, plus the Rust `BrightonIOSPrep`/`BrightonDiskTool` tools from `brighton-tools`); `BRIGHTON_ENGINE=swift` keeps the legacy Swift path. the host needs rust/cargo, a c toolchain, egl and gles headers and libraries, python 3, dpkg-deb, curl and openssh; swift is only needed for the legacy `--engine swift` fallback. the swift setting takes the `swift` executable. see [rust cutover](../rust-cutover.md).
 
 ## storage
 
@@ -62,14 +62,14 @@ python3 gui/packaging/build-desktop.py --output /path/to/output
 
 use `--brighton-root` to point to a checkout in a different directory. the packager also reads `MEOW_BRIGHTON_ROOT`.
 
-the native packager selects the host os and cpu. run `python3 gui/packaging/build-desktop.py --help` for target names and toolchain options. the linux runtime build uses `patchelf` to set the search path next to the executable. on macos and windows, pass the target's angle sdk with `--graphics`. on windows also pass zlib with `--zlib` and unpacked embeddable python with `--python-runtime`. the packaging swift option takes `swiftc`.
+the native packager selects the host os and cpu. run `python3 gui/packaging/build-desktop.py --help` for target names and toolchain options. the linux runtime build uses `patchelf` to set the search path next to the executable. on macos and windows, pass the target's angle sdk with `--graphics`. on windows also pass zlib with `--zlib` and unpacked embeddable python with `--python-runtime`. the runtime engine is Rust by default and the CLI tools are the Rust `brighton-tools` binaries; the packaging swift option takes `swiftc` and is only needed for the legacy `--engine swift` fallback.
 
 the prepared sdk directory keeps the swift installers under `downloads/` as
-`swift-6.4.3-macos.pkg` and `swift-6.4.3-windows-arm64.exe`. run the installer on its host os.
+`swift-6.4.3-macos.pkg` and `swift-6.4.3-windows-arm64.exe`. run the installer on its host os; this is only required for the legacy Swift fallback.
 
 ### macos
 
-install xcode and select its developer directory. use the native swift toolchain from xcode or install the swift.org macos package. set `BRIGHTON_SDK_ROOT` to the directory that holds the prepared angle sdk. choose `angle-macos-arm64` or `angle-macos-x64` for the host.
+install xcode and select its developer directory. rust is required for the engine; the native swift toolchain from xcode (or the swift.org macos package) is only needed for the legacy `--engine swift` fallback. set `BRIGHTON_SDK_ROOT` to the directory that holds the prepared angle sdk. choose `angle-macos-arm64` or `angle-macos-x64` for the host.
 
 ```bash
 python3 gui/packaging/build-desktop.py \
@@ -80,7 +80,7 @@ python3 gui/packaging/build-desktop.py \
 
 ### windows arm64
 
-install swift for arm64, the matching msvc tools and windows sdk. run the build from the arm64 developer powershell with cargo, clang, swiftc and python on path. set `$env:BRIGHTON_SDK_ROOT` to the directory holding the prepared sdks.
+install rust for arm64, the matching msvc tools and windows sdk. run the build from the arm64 developer powershell with cargo, clang and python on path; swift for arm64 is only needed for the legacy `--engine swift` fallback. set `$env:BRIGHTON_SDK_ROOT` to the directory holding the prepared sdks.
 
 ```powershell
 rustup target add aarch64-pc-windows-msvc
@@ -99,7 +99,8 @@ sources for the build inputs are [swift for macos](https://www.swift.org/install
 ### cross build
 
 for a cross build, point `--brighton-bin` to the runtime built for the target. it must contain
-`brighton-desktop`, `BrightonIOSPrep`, `BrightonDiskTool` and their runtime libraries. set the
+`brighton-desktop` and its runtime libraries (plus the Rust `BrightonIOSPrep`/`BrightonDiskTool` if the
+CLI tools are included). set the
 target linker in cargo's environment and run the packager with `--target`.
 
 ```bash

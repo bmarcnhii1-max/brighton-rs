@@ -92,6 +92,7 @@ class Session:
         self.process.stdout.close()
 
 
+@unittest.skipUnless(os.name == "posix", "aptwrap test compiles POSIX poll/exec code")
 class AptWrapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

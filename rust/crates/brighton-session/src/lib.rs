@@ -12,6 +12,7 @@
 //! hook table with adapters for the real CPU.
 
 pub(crate) mod bridge;
+pub mod dbt_session;
 pub mod disk_runtime;
 pub mod gl_session;
 pub mod host_network;

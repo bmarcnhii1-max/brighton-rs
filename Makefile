@@ -1,7 +1,8 @@
 BRIGHTON_SWIFT ?= swift
-BRIGHTON_ENGINE ?= swift
+# rust is the desktop engine; BRIGHTON_ENGINE=swift keeps the legacy Swift path while it is migrated out
+BRIGHTON_ENGINE ?= rust
 BRIGHTON_JOBS ?= 4
-BRIGHTON_HOST_CC ?= $(shell dirname "$$(readlink -f "$$(command -v $(BRIGHTON_SWIFT))")")/clang
+BRIGHTON_HOST_CC ?= clang
 BRIGHTON_HOST_LDFLAGS ?= -fuse-ld=lld
 # gold assigns local version indices to exported swift session symbols
 BRIGHTON_HOST_LINKER ?= lld
@@ -16,6 +17,7 @@ rust:
 	cd core/rust && PATH="$$HOME/.cargo/bin:$$PATH" cargo test --features std
 
 test: rust net-test ios-ctl-test pvrtc-test ios-gl-format-test stats-test thread-test frame-test
+	cargo test --release -p brighton-core --manifest-path rust/Cargo.toml
 	python3 -B -m unittest discover -s tests -p 'test_*.py'
 	@case "$$(uname -m)" in aarch64|arm64) ;; *) \
 	    echo 'the jit execution tests need an arm64 host' >&2; exit 1 ;; esac
@@ -70,8 +72,11 @@ ios-wifi-test: rust
 
 .PHONY: ios-prep
 ios-prep:
-	$(BRIGHTON_SWIFT) build --build-system native --configuration release \
-	    --product BrightonIOSPrep --jobs $(BRIGHTON_JOBS) -Xswiftc -use-ld=$(BRIGHTON_HOST_LINKER)
+	PATH="$$HOME/.cargo/bin:$$PATH" CARGO_TARGET_DIR=build/rust/tools-target cargo build --release \
+	    --manifest-path rust/Cargo.toml -p brighton-tools --bins
+	@mkdir -p build/rust/host
+	cp build/rust/tools-target/release/BrightonIOSPrep build/rust/host/BrightonIOSPrep
+	cp build/rust/tools-target/release/BrightonDiskTool build/rust/host/BrightonDiskTool
 
 # the full gpu suite exercises ES 3.1, the fallback tests use Mesa ES 3.0
 BRIGHTON_GPU_LIBS ?= -lEGL -lGLESv2 -lpthread -lm
@@ -81,15 +86,16 @@ BRIGHTON_GPU_LIBS ?= -lEGL -lGLESv2 -lpthread -lm
 BRIGHTON_GL_SOURCES = $(addprefix app/native/,brighton_egl.c brighton_stats.c brighton_ios_gl.c brighton_ios_gl_transfer.c brighton_ios_gl_extra.c brighton_ios_gl_format.c brighton_pvrtc.c brighton_ios_gl_fixed.c brighton_ios_gl_fixed_program.c)
 
 .PHONY: desktop frame-test
-ifeq ($(BRIGHTON_ENGINE),rust)
-# brighton-desktop links the pure-rust core; the swift cli tools still use ios-prep
-desktop: desktop-rust
-else
+ifeq ($(BRIGHTON_ENGINE),swift)
+# legacy Swift engine target, kept while the Swift implementation is still in tree
 desktop: core ios-prep
 	@set -eu; bin_dir="$$($(BRIGHTON_SWIFT) build --build-system native --configuration release --show-bin-path)"; \
 	    $(BRIGHTON_HOST_CC) -std=c99 -O2 -Wall -Wextra -Iapp/native -Icore/session -Icore/display \
 	    tools/desktop/main.c core/display/brighton_frame.c $(BRIGHTON_GL_SOURCES) $(BRIGHTON_GPU_LIBS) $(BRIGHTON_HOST_LDFLAGS) \
 	    -L"$$bin_dir" -lBrightonCore -Wl,-rpath,'$$ORIGIN' -o "$$bin_dir/brighton-desktop"
+else
+# brighton-desktop links the pure-rust core; the rust cli tools come from ios-prep
+desktop: desktop-rust
 endif
 
 frame-test:

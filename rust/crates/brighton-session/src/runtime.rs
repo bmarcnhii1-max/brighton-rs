@@ -135,6 +135,14 @@ unsafe extern "C" fn gl_memory_trampoline(
         // SAFETY: the C callback contract passes `count` writable bytes at
         // `bytes` for READ/WRITE accesses.
         Some(unsafe { std::slice::from_raw_parts_mut(bytes as *mut u8, count as usize) })
+    } else if access == 4 {
+        if bytes.is_null() {
+            return -9;
+        }
+        // READ_SPAN writes one host pointer into the caller's `bytes` slot
+        // (`const void *host`), whose size is pointer-sized (8 bytes on all
+        // supported hosts), independent of the guest span `count`.
+        Some(unsafe { std::slice::from_raw_parts_mut(bytes as *mut u8, std::mem::size_of::<u64>()) })
     } else {
         None
     };
@@ -349,7 +357,7 @@ impl RuntimeState {
                     retired_instructions: status.retired,
                     virtual_time: status.virtual_time,
                     touch_diagnostics: status.touch_diagnostics,
-                    jit_available: false,
+                    jit_available: status.jit_available,
                 })
             }
         }

@@ -1,0 +1,12 @@
+[package]
+name = "brighton-host-gl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brighton-core = { path = "../brighton-core" }
+
+[[bin]]
+name = "boot_guest_gl"
+path = "src/bin/boot_guest_gl.rs"

@@ -17,6 +17,7 @@ pub const WORD_CAPACITY: usize = 8192;
 pub const RELOCATION_CAPACITY: usize = 256;
 pub const SLOT_CAPACITY: usize = 32;
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompileRelocation {
     pub kind: u32,
@@ -97,6 +98,12 @@ pub trait BlockCompilerBackend: Send {
         let _ = (index, exit);
         self.compile_block(config, output)
     }
+
+    /// x86-64 hosts only run blocks compiled by the Rust compiler; a refusal
+    /// must not fall back to the AArch64 emitters.
+    fn requires_rust_blocks(&self) -> bool {
+        false
+    }
 }
 
 pub struct RustBlockTranslator {
@@ -129,6 +136,12 @@ impl RustBlockTranslator {
 
     pub fn has_backend(&self) -> bool {
         self.backend.is_some()
+    }
+
+    pub fn requires_rust_blocks(&self) -> bool {
+        self.backend
+            .as_ref()
+            .map_or(false, |backend| backend.requires_rust_blocks())
     }
 
     pub fn translate(
@@ -226,6 +239,7 @@ impl RustBlockTranslator {
         self.backend = Some(backend);
         let mut block = TranslatedBlock {
             rust: true,
+            native_x64: cfg!(target_arch = "x86_64"),
             words,
             relocations: placements,
             link_slots,
