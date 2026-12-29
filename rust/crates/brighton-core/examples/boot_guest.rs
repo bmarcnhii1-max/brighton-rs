@@ -4,14 +4,114 @@
 //! The guest directory defaults to `D:\dev\brighton-data\guests\10B500` and
 //! `BRIGHTON_BOOT_SECS` overrides the default run time.
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, c_void, CStr};
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use brighton_core::*;
 
 const STATE_NAMES: [&str; 6] = ["RUNNING", "STOPPED", "SHUT_DOWN", "RESTARTING", "PANICKED", "HALTED"];
+
+// A minimal host GL callback table used by `BRIGHTON_BOOT_GL=stub` to prove
+// guest GL hooks and callbacks are wired through the C ABI without a GPU.
+unsafe extern "C" fn stub_gl_create(_share: u32, id: *mut u32) -> i32 {
+    if !id.is_null() {
+        unsafe { *id = 1 };
+    }
+    0
+}
+unsafe extern "C" fn stub_gl_destroy(_context: u32) -> i32 {
+    0
+}
+unsafe extern "C" fn stub_gl_error(_context: u32, _error: u32) -> i32 {
+    0
+}
+unsafe extern "C" fn stub_gl_arity(_slot: u32) -> i32 {
+    0
+}
+unsafe extern "C" fn stub_gl_string(
+    _context: u32,
+    _name: u32,
+    output: *mut c_char,
+    capacity: u32,
+    length: *mut u32,
+) -> i32 {
+    let text = b"OpenGL ES 2.0 BrightonStub";
+    if output.is_null() || capacity <= text.len() as u32 || length.is_null() {
+        return -1;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), output as *mut u8, text.len());
+        *output.add(text.len()) = 0;
+        *length = text.len() as u32;
+    }
+    0
+}
+unsafe extern "C" fn stub_gl_execute(
+    _context: u32,
+    _slot: u32,
+    _arguments: *const u32,
+    _count: usize,
+    _memory: GlMemoryFunction,
+    _owner: *mut c_void,
+    result: *mut u32,
+) -> i32 {
+    if !result.is_null() {
+        unsafe { *result = 0 };
+    }
+    0
+}
+unsafe extern "C" fn stub_gl_image_bind(
+    _context: u32,
+    _key: u32,
+    _width: u32,
+    _height: u32,
+    created: *mut u32,
+) -> i32 {
+    if !created.is_null() {
+        unsafe { *created = 1 };
+    }
+    0
+}
+unsafe extern "C" fn stub_gl_image_upload(
+    _context: u32,
+    _key: u32,
+    _pixels: *const u8,
+    _stride: u32,
+    _width: u32,
+    _height: u32,
+    _swap_red_blue: i32,
+) -> i32 {
+    0
+}
+unsafe extern "C" fn stub_gl_image_present(_context: u32, _key: u32) -> i32 {
+    0
+}
+unsafe extern "C" fn stub_gl_drawable(
+    _context: u32,
+    _operation: u32,
+    _key: u32,
+    _width: u32,
+    _height: u32,
+) -> i32 {
+    0
+}
+unsafe extern "C" fn stub_gl_image_read(
+    _context: u32,
+    _key: u32,
+    pixels: *mut u8,
+    _stride: u32,
+    _width: u32,
+    _height: u32,
+    _format: i32,
+) -> i32 {
+    if !pixels.is_null() {
+        unsafe { *pixels = 0 };
+    }
+    0
+}
 
 fn state_name(code: i32) -> &'static str {
     STATE_NAMES.get(code as usize).copied().unwrap_or("UNKNOWN")
@@ -74,6 +174,24 @@ fn main() {
 
     if std::env::var("BRIGHTON_COLLECT_DATA").is_ok() {
         println!("set_diagnostics: {}", brighton_set_diagnostics(1));
+    }
+    if std::env::var("BRIGHTON_BOOT_GL").is_ok() {
+        let code = unsafe {
+            brighton_set_gl_backend(
+                Some(stub_gl_create),
+                Some(stub_gl_destroy),
+                Some(stub_gl_error),
+                Some(stub_gl_arity),
+                Some(stub_gl_string),
+                Some(stub_gl_execute),
+                Some(stub_gl_image_bind),
+                Some(stub_gl_image_upload),
+                Some(stub_gl_image_present),
+                Some(stub_gl_drawable),
+                Some(stub_gl_image_read),
+            )
+        };
+        println!("set_gl_backend(stub): {code}");
     }
 
     let mut error = vec![0 as c_char; 1024];
@@ -143,6 +261,10 @@ fn main() {
     let mut forward_checked = false;
     let mut forward_reported = false;
     let mut forward_retry = Instant::now() - Duration::from_secs(2);
+    let mut forward_bound = 0u16;
+    let mut banner: Option<String> = None;
+    let mut banner_attempts = 0u32;
+    let mut next_banner_attempt = Instant::now() + Duration::from_secs(75);
     let mut saved_frame = false;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut final_state = state;
@@ -208,6 +330,7 @@ fn main() {
             };
             if code == 0 {
                 forward_reported = true;
+                forward_bound = bound;
                 println!("forward tcp 127.0.0.1:22 -> bound={bound} code=0");
             } else if !forward_checked {
                 let message = unsafe { CStr::from_ptr(forward_error.as_ptr()) }.to_string_lossy();
@@ -216,6 +339,39 @@ fn main() {
                 );
             }
             forward_checked = true;
+        }
+        if forward_reported
+            && banner.is_none()
+            && Instant::now() >= next_banner_attempt
+        {
+            next_banner_attempt = Instant::now() + Duration::from_secs(4);
+            banner_attempts += 1;
+            let read = (|| -> Option<String> {
+                use std::net::{SocketAddr, TcpStream};
+                let address = SocketAddr::from(([127, 0, 0, 1], forward_bound));
+                let mut stream =
+                    TcpStream::connect_timeout(&address, Duration::from_millis(400)).ok()?;
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
+                let mut buffer = [0u8; 128];
+                let count = stream.read(&mut buffer).ok()?;
+                if count == 0 {
+                    return None;
+                }
+                let text = String::from_utf8_lossy(&buffer[..count]).trim().to_owned();
+                if text.starts_with("SSH-") {
+                    Some(text)
+                } else {
+                    Some(format!("unexpected banner: {text}"))
+                }
+            })();
+            if let Some(text) = read {
+                println!(
+                    "  ssh banner t={:.2}s after {} attempt(s): {text}",
+                    start_at.elapsed().as_secs_f64(),
+                    banner_attempts
+                );
+                banner = Some(text);
+            }
         }
         if last_frame_at.elapsed() >= Duration::from_secs(1) {
             last_frame_at = Instant::now();
@@ -276,7 +432,11 @@ fn main() {
         }
     }
     println!("frames sampled={frames_sampled} max_nonblack={max_nonblack} of {}", frame.len() / 4);
-    println!("forward opened={forward_reported}");
+    println!("forward opened={forward_reported} bound={forward_bound}");
+    match &banner {
+        Some(text) => println!("ssh banner={text} attempts={banner_attempts}"),
+        None => println!("ssh banner=<none> attempts={banner_attempts}"),
+    }
     let error_message = c_error(token);
     if !error_message.is_empty() {
         println!("session error: {error_message}");
@@ -315,7 +475,8 @@ fn main() {
                         | "engine.blocks"
                         | "engine.idle_ns"
                         | "engine.busy_ns"
-                ) {
+                ) || name.starts_with("hook.")
+                {
                     println!("  {name}={value}");
                 }
             }

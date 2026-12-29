@@ -382,6 +382,9 @@ fn context_creation_writes_tables_strings_and_pool() {
     assert!(driver.set_integer());
     assert_eq!(driver.cpu().register(0), 0);
     driver.cpu_mut().set_register(0, token);
+    assert!(driver.dispatch_slot(5));
+    assert_eq!(driver.cpu().register(0), 0);
+    driver.cpu_mut().set_register(0, token);
     assert!(driver.destroy_context());
     assert_eq!(driver.cpu().register(0), 0);
     driver.cpu_mut().set_register(0, token);

@@ -5,14 +5,18 @@
 //! CPU, platform devices and hooks use `Rc`/`RefCell`. The C ABI runtime moves
 //! one session onto a dedicated emulation thread and talks to it through the
 //! thread-safe bridge in [`bridge`] (commands, shared status, input queue and
-//! frame snapshots). Host-side networking and GL are trait boundaries so the
-//! crate builds and tests on Windows x64 without a guest disk, GPU or native
-//! network library.
+//! frame snapshots). Host networking and GL stay behind the `NetworkBackend`
+//! and `BrightonGLBackend` trait boundaries: [`real_network::CNetworkBackend`]
+//! links the existing C lwIP stack in `core/net` (built by `build.rs`), while
+//! [`gl_session`] installs `brighton-display`'s `BrightonIOSGL` into the guest
+//! hook table with adapters for the real CPU.
 
 pub(crate) mod bridge;
 pub mod disk_runtime;
+pub mod gl_session;
 pub mod host_network;
 pub mod network_link;
+pub mod real_network;
 pub mod runtime;
 pub mod session;
 pub mod wifi_bridge;
@@ -26,6 +30,7 @@ pub use network_link::{
     BrightonNetworkError, BrightonNetworkLink, BrightonNetStatistics, MemoryNetworkBackend,
     NetworkBackend,
 };
+pub use real_network::CNetworkBackend;
 pub use runtime::{
     brighton_disk_apps, brighton_disk_apply, brighton_ios_cydia_install, brighton_ios_prepare,
     brighton_ios_prepare_for_device, brighton_ios_prepare_with_options, brighton_ios_resize,

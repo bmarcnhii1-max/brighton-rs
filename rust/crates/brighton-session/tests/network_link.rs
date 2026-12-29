@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use brighton_platform::SerialLink;
 use brighton_session::{
-    BrightonNetworkError, BrightonNetworkLink, MemoryNetworkBackend, NetworkBackend,
+    BrightonNetworkError, BrightonNetworkLink, CNetworkBackend, MemoryNetworkBackend,
+    NetworkBackend,
 };
 
 struct WakingBackend {
@@ -84,6 +85,32 @@ fn serial_link_trait_and_wake_callback_work() {
     assert_eq!(woke.get(), 1);
     assert_eq!(link.statistics().packets_to_ios, 0);
     assert_eq!(link.open_forward(0, 22, false).unwrap(), 40_001);
+}
+
+#[test]
+fn c_backend_creates_link_and_opens_a_host_listener() {
+    let result = CNetworkBackend::new(0);
+    let Ok(backend) = result else {
+        // The C lwIP stack keeps one link per process; another test in the
+        // same binary must not hold it while this test runs.
+        panic!("C network backend unavailable: {:?}", result.err());
+    };
+    let mut link = BrightonNetworkLink::with_backend(Box::new(backend), || {});
+    let bound = link.open_forward(0, 22, false).expect("forward opens");
+    assert_ne!(bound, 0);
+    // The listener is a real host TCP socket: connecting succeeds even though
+    // the guest has no SSH server in this unit test.
+    let stream = std::net::TcpStream::connect(("127.0.0.1", bound))
+        .expect("connect to forwarded host port");
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(50)));
+    drop(stream);
+    let _stats = link.statistics();
+    // Closing the link must close the host listener with it.
+    drop(link);
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", bound)).is_ok(),
+        "forwarded port should be released with the link"
+    );
 }
 
 #[test]

@@ -63,6 +63,7 @@ use brighton_platform::{
 use crate::bridge::{
     BridgeHandle, BridgeReceiver, BridgeShared, Command, DisplayInfo, Status,
 };
+use crate::gl_session::{self, SessionGl};
 use crate::network_link::{
     BrightonNetworkError, BrightonNetworkLink, NetworkBackend,
 };
@@ -603,6 +604,8 @@ pub struct EmulationSession {
     bus: SharedSegmentedMemoryBus,
     ram_bytes: usize,
     gl_backend: Option<Box<dyn BrightonGLBackend>>,
+    gl: Option<Rc<RefCell<SessionGl>>>,
+    gl_presented: Rc<Cell<bool>>,
     persistent_root_filesystem: bool,
     nor_flash_url: PathBuf,
     block_disk: Option<BrightonBlockDisk>,
@@ -706,7 +709,7 @@ impl EmulationSession {
             desktop_link,
             ram_bytes,
             boot_arguments,
-            gl_backend,
+            mut gl_backend,
             network_control,
             network_backend,
         } = options;
@@ -989,8 +992,30 @@ impl EmulationSession {
             });
             call
         };
+        let gl_presented = Rc::new(Cell::new(false));
+        let mut gl_driver: Option<Rc<RefCell<SessionGl>>> = None;
+        let mut gl_addresses: Vec<u32> = Vec::new();
+        if device.services.firmware == Firmware::Ios3 && device.services.hooks_eagl() {
+            if let Some(backend) = gl_backend.take() {
+                let report_diagnostics = diagnostics.clone();
+                let (driver, addresses) = gl_session::install_gl_hooks(
+                    &mut hook_context.borrow_mut(),
+                    cpu.clone(),
+                    display_device,
+                    0,
+                    backend,
+                    move |message| record_diagnostic(&report_diagnostics, message),
+                    gl_presented.clone(),
+                );
+                gl_driver = Some(driver);
+                gl_addresses = addresses;
+            }
+        }
         let mut hook_addresses: HashSet<u32> = HashSet::new();
         hook_addresses.insert(brighton_hooks::RETURN_ADDRESS);
+        for address in &gl_addresses {
+            hook_addresses.insert(*address);
+        }
         {
             let mut cpu = cpu.borrow_mut();
             cpu.breakpoints.insert(brighton_hooks::RETURN_ADDRESS);
@@ -1067,6 +1092,8 @@ impl EmulationSession {
             bus,
             ram_bytes,
             gl_backend,
+            gl: gl_driver,
+            gl_presented,
             persistent_root_filesystem: persistent,
             nor_flash_url,
             block_disk,
@@ -1245,6 +1272,7 @@ impl EmulationSession {
 
     /// Serviced by the emulation thread at chunk boundaries.
     fn service_bridge(&mut self) {
+        self.sync_gl_presentation();
         let Some(bridge) = self.bridge.clone() else {
             return;
         };
@@ -1697,7 +1725,7 @@ impl EmulationSession {
 
     /// Whether a host GL backend was configured for this session.
     pub fn has_gl_backend(&self) -> bool {
-        self.gl_backend.is_some()
+        self.gl_backend.is_some() || self.gl.is_some()
     }
 
     fn publish_statistics(&mut self, _now: u64, _final_publication: bool) {
@@ -1706,6 +1734,19 @@ impl EmulationSession {
             (cpu.retired_instruction_count, cpu.virtual_time())
         };
         let panel_lit = self.display.is_lit();
+        let hook_statistics: Vec<Statistic> = match self.gl.as_ref() {
+            Some(gl) => gl
+                .borrow()
+                .counters()
+                .into_iter()
+                .map(|(name, level, value)| Statistic {
+                    name: name.to_owned(),
+                    level,
+                    value,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let list = Self::statistic_list(
             retired,
             virtual_time,
@@ -1717,7 +1758,7 @@ impl EmulationSession {
             self.work_timing.forgiven_lag_nanoseconds(),
             None,
             panel_lit,
-            &[],
+            &hook_statistics,
         );
         self.statistic_values = list;
         if let Some(bridge) = &self.bridge {
@@ -1951,6 +1992,30 @@ impl EmulationSession {
             }
             self.update_snapshot_from_cpu();
         }
+        self.sync_gl_presentation();
+        if let Some(gl) = self.gl.as_ref() {
+            gl.borrow_mut().stop();
+        }
+        if collecting_data() {
+            if let Some(network) = self.network.as_ref() {
+                let stats = network.borrow().statistics();
+                let message = format!(
+                    "ios net: from_ios={} to_ios={} dropped_from_ios={} dropped_to_ios={} tcp_opened={} tcp_refused={} dns={} tcp_active={} udp_active={} forward_opened={} forward_refused={}",
+                    stats.packets_from_ios,
+                    stats.packets_to_ios,
+                    stats.dropped_from_ios,
+                    stats.dropped_to_ios,
+                    stats.tcp_opened,
+                    stats.tcp_refused,
+                    stats.dns_queries,
+                    stats.tcp_active,
+                    stats.udp_active,
+                    stats.forward_opened,
+                    stats.forward_refused,
+                );
+                self.record_diagnostic(message);
+            }
+        }
         self.platform.network_uart.borrow_mut().clear_link();
         self.network = None;
         let state_before_flush = final_state.clone();
@@ -1971,6 +2036,12 @@ impl EmulationSession {
         self.run_loop_has_finished = true;
         if let Some(callback) = self.on_finish.as_mut() {
             callback(&final_state);
+        }
+    }
+
+    fn sync_gl_presentation(&mut self) {
+        if self.gl_presented.replace(false) {
+            self.display.ios_frame_presented();
         }
     }
 
@@ -2065,6 +2136,7 @@ impl EmulationSession {
                         {
                             self.cpu.borrow_mut().breakpoints.remove(&address);
                         }
+                        self.sync_gl_presentation();
                         if handled {
                             let lr = self.cpu.borrow().registers[14];
                             {
@@ -2264,6 +2336,30 @@ impl EmulationSession {
             services.install_hooks(&mut ctx, slide, ios_call, wifi, vibrate, report);
         }
         let mut addresses: Vec<u32> = Vec::new();
+        if let Some(backend) = self.gl_backend.take() {
+            if self.device.services.hooks_eagl() {
+                let cpu = self.cpu.clone();
+                let presented = self.gl_presented.clone();
+                let gl_diagnostics = self.diagnostics.clone();
+                let show_device = display_device(&self.device);
+                let (driver, gl_addresses) = {
+                    let mut ctx = self.hook_context.borrow_mut();
+                    gl_session::install_gl_hooks(
+                        &mut ctx,
+                        cpu,
+                        show_device,
+                        slide,
+                        backend,
+                        move |message| record_diagnostic(&gl_diagnostics, message),
+                        presented,
+                    )
+                };
+                self.gl = Some(driver);
+                addresses.extend(gl_addresses);
+            } else {
+                self.gl_backend = Some(backend);
+            }
+        }
         match firmware {
             Firmware::Ios5 => {
                 for entry in BrightonIOS5WiFi::ENTRIES {

@@ -139,6 +139,17 @@ until they are replaced.
 
 ## notes
 
+- `brighton-session` builds the existing C lwIP stack (`core/net/*.c`,
+  `core/net/lwip/src/core/*.c`, `core/net/lwip/src/core/ipv4/*.c`) in its
+  `build.rs` with `clang` and `llvm-lib`/`llvm-ar` (plus `ws2_32` and `bcrypt`
+  on Windows) and wraps `brighton_net_*` as `CNetworkBackend`. Keeping the old
+  C network stack avoids a second lwIP implementation; `MemoryNetworkBackend`
+  remains for tests.
+- The session installs `brighton-display`'s `BrightonIOSGL` into the guest
+  hook table in `brighton-session/src/gl_session.rs`. The GL driver's
+  synchronous `IOSCall` adapter runs guest routines (`malloc`, `memset`,
+  `memcmp`, IOSurface locks) on the real CPU until `RETURN_ADDRESS`, restoring
+  hook CPU state around the nested run.
 - `scripts/build_rust.sh` and the SwiftPM `BrightonRust` target are untouched;
   they still build the legacy `core/rust` (`brighton_rs`) helper used by the
   Swift engine during the transition.

@@ -735,6 +735,14 @@ fn create_session_impl(
                 }
             }
         }
+        // The real C lwIP link owns host sockets and the UART SLIP stack.
+        // A failure (for example the one-link-per-process limit during a
+        // host test that already holds a link) leaves the session booting
+        // without a network, matching Swift's non-fatal catch.
+        let network_backend = match crate::real_network::CNetworkBackend::new(0) {
+            Ok(backend) => Some(Box::new(backend) as Box<dyn crate::network_link::NetworkBackend>),
+            Err(_) => None,
+        };
         let session = EmulationSession::new_with_options(
             &kernel_data,
             &tree_data,
@@ -749,7 +757,7 @@ fn create_session_impl(
                     .gl_backend
                     .map(|callbacks| Box::new(callbacks) as Box<dyn BrightonGLBackend>),
                 network_control: None,
-                network_backend: None,
+                network_backend,
             },
         )
         .map_err(|error| error.to_string())?;

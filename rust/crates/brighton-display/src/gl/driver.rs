@@ -47,7 +47,7 @@ const SHADING_LANGUAGE_NAME: u32 = 0x8B8C;
 const PAGE_IN_CHUNK: usize = 128 << 10;
 const RECORD_OFFSET: u32 = 1424;
 const POOL_SIZE: u32 = 1440;
-const CALLBACK_BASE: u32 = 0x2200;
+pub const CALLBACK_BASE: u32 = 0x2200;
 const GL_RENDERBUFFER_RGBA8: u32 = 0x8058;
 const GL_RENDERBUFFER_RGB565: u32 = 0x8D62;
 const DRAWABLE_ATTACH: u32 = 0;
@@ -61,7 +61,7 @@ const WINDOW_SWAP: usize = 4;
 const WINDOW_PROPERTIES: usize = 6;
 
 const IO3_HANDLE: u32 = 0x474C_4531;
-const IO3_STUB_BASE: u32 = 0xBFF0_4000;
+pub const IO3_STUB_BASE: u32 = 0xBFF0_4000;
 const IO3_EAGL_RANGE: std::ops::RangeInclusive<u32> = 0x31B1_4000..=0x31B2_A000;
 pub const IO3_DLOPEN: Function = Function {
     unslid_address: 0x31E8_6970,
@@ -1447,7 +1447,11 @@ impl<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> BrightonIOSGL<C, B, I> {
         if status == 0 {
             self.track_textures(id, slot, &words);
         }
-        if status == 0 && slot == 5 && words[0] == GL_TEXTURE_2D {
+        if status == 0
+            && slot == 5
+            && words.first() == Some(&GL_TEXTURE_2D)
+            && words.get(1).is_some()
+        {
             self.refresh_surface(id, words[1]);
         }
         if status == -9 && attempt == 0 {
@@ -3699,6 +3703,12 @@ impl<C: GLCPU, B: BrightonGLBackend, I: IOSCall<C>> BrightonIOSGL<C, B, I> {
 
     pub fn ios3_destroy_renderer_hook(&mut self) -> bool {
         self.ios3_destroy_renderer()
+    }
+
+    /// Reports a firmware GL entry point the host driver does not provide and
+    /// returns its failure status to the guest.
+    pub fn unsupported_hook(&mut self, name: &str) -> bool {
+        self.unsupported(name)
     }
 }
 

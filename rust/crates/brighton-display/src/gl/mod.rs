@@ -9,8 +9,8 @@ pub mod surface_hash;
 
 pub use backend::BrightonGLBackend;
 pub use driver::{
-    fingerprint, ios3_extensions, BrightonIOSGL, IOSCall, Routines, FAILURE, IOS3_SLOT_BASE,
-    SLOT_BASE, TOKEN_BASE,
+    fingerprint, ios3_extensions, BrightonIOSGL, IOSCall, Routines, CALLBACK_BASE, FAILURE,
+    IO3_STUB_BASE, IOS3_SLOT_BASE, SLOT_BASE, TOKEN_BASE,
 };
 pub use firmware::{ios3_compositor, BrightonIOSGLFirmware, Engine, Function};
 pub use memory::{
