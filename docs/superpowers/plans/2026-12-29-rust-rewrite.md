@@ -76,7 +76,11 @@ zero/raw/zlib chunks, 8-entry cache), `EncryptedDiskImageDecryptor` (encrcdsa v2
 AES-128-CBC + HMAC-SHA1 IVs). Also done: `HFSPlusForkData`/`HFSPlusExtent`, `BTreeHeader`/`BTreeRecord`,
 `HFSPlusCatalogRecord`, `HFSPlusAttributeRecord`, `HFSPlusVolume` (journal recovery,
 extents overflow, special-fork leaf chain, catalog/attribute records, fork reads).
-Remaining: HFSPlusVolumeWriter, IPA/bootstrap resources, RootFilesystemBuilder.
+Also done: `BTreeBuilder` (packed leaf/index levels, header node, node map),
+`HFSPlusForkContent`, `HFSPlusVolumeWriter` (block allocation, fork placement,
+header/alternate header, journal info block, progress).
+Remaining: IPAInstaller/RootFilesystemBuilder/BrightonDiskEditor and the
+bootstrap resource files (Cydia/Apt/Ctl/Keys/SSH/Trust/Apps).
 - parsing: `ZipArchiveReader`, `FirmwareParsingError`.
 - boot: `AppleLZSS`, `DeviceTreeMemoryMap`, `DeviceTreePatcher`,
   `FirmwareDecryption`, `IMG3Container`, `ReferenceFirmwareKeys`,

@@ -11,6 +11,7 @@ mod error;
 pub mod hfs;
 pub mod hfs_journal;
 pub mod hfs_volume;
+pub mod hfs_writer;
 pub mod img3;
 pub mod keys;
 mod lzss;
