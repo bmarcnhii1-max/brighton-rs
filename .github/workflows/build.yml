@@ -97,6 +97,9 @@ jobs:
           cargo test --locked --release -p brighton-core --manifest-path rust/Cargo.toml
           ./scripts/build_core_rust.ps1
           $clang = (Get-Command clang.exe -ErrorAction SilentlyContinue).Source
+          if (-not $clang -and (Test-Path "$env:ProgramFiles\LLVM\bin\clang.exe")) {
+            $clang = "$env:ProgramFiles\LLVM\bin\clang.exe"
+          }
           if (-not $clang) {
             $found = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\Llvm\*\bin\clang.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($found) { $clang = $found.FullName }
