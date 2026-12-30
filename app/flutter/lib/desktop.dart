@@ -614,6 +614,21 @@ class _DesktopConsoleState extends State<DesktopConsole> {
       }
       setState(() => _session = session);
       unawaited(_watch(session));
+    } on MissingPython {
+      if (!mounted) return;
+      await showBrightonDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(context.strings.iosPreparation),
+          content: SelectableText(context.strings.pythonRequired),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(MaterialLocalizations.of(context).okButtonLabel),
+            ),
+          ],
+        ),
+      );
     } catch (error) {
       _log('$error\n');
       if (mounted) _showLogs();

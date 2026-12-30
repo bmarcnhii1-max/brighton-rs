@@ -14,6 +14,7 @@
   "iosRunning": "iOS is running",
   "diskOpen": "Disk is open",
   "connecting": "Connecting",
+  "pythonRequired": "Install Python 3.11 or later, add it to PATH and restart Brighton. If BRIGHTON_PYTHON is set, check the path.\n\nhttps://www.python.org/downloads/windows/",
   "iosPreparation": "iOS setup",
   "start": "Start",
   "stop": "Stop",

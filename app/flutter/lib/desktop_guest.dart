@@ -141,6 +141,31 @@ bool hasDesktopGuestFiles(String? path) =>
     path != null &&
     desktopGuestFiles.every((name) => File('$path/$name').existsSync());
 
+class MissingPython implements Exception {
+  const MissingPython();
+}
+
+Future<List<String>> windowsPython(
+  String? override, {
+  Future<ProcessResult> Function(String, List<String>) run = Process.run,
+}) async {
+  final candidates = override == null
+      ? const [['py', '-3'], ['python'], ['python3']]
+      : [[override]];
+  for (final command in candidates) {
+    try {
+      final result = await run(command.first, [...command.skip(1), '--version']);
+      if (result.exitCode != 0) continue;
+      final version = RegExp(r'^Python 3\.(\d+)\.').firstMatch(result.stdout as String);
+      if (version != null && (int.tryParse(version[1]!) ?? 0) >= 11) return command;
+    } on ProcessException catch (error) {
+      // a missing launcher does not imply a missing interpreter
+      if (error.errorCode != 2 && error.errorCode != 3) rethrow;
+    }
+  }
+  throw const MissingPython();
+}
+
 Future<String> prepareDesktopGuest({
   required DesktopGuest profile,
   required String runtime,
@@ -190,11 +215,14 @@ Future<String> prepareDesktopGuest({
         'missing runtime preparation scripts',
         bundled.path,
       );
-    final python = Platform.environment['BRIGHTON_PYTHON'];
+    final override = Platform.environment['BRIGHTON_PYTHON'];
+    final python = Platform.isWindows
+        ? await windowsPython(override)
+        : [override ?? 'python3'];
     final process = await Process.start(
-      python ?? (Platform.isWindows ? 'py' : 'python3'),
+      python.first,
       [
-        if (python == null && Platform.isWindows) '-3',
+        ...python.skip(1),
         '-B',
         '${source.path}/scripts/prepare_ios.py',
         '--download',
