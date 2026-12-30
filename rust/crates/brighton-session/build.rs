@@ -25,6 +25,21 @@ fn collect(pattern_dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     out.extend(paths);
 }
 
+/// Archive tool: `BRIGHTON_AR` if set, else `llvm-ar` when on PATH, else `ar`.
+fn ar_program() -> String {
+    if let Some(ar) = env::var_os("BRIGHTON_AR") {
+        return ar.to_string_lossy().into_owned();
+    }
+    let path_var = env::var_os("PATH").unwrap_or_default();
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    for dir in env::split_paths(&path_var) {
+        if dir.join(format!("llvm-ar{exe}")).is_file() {
+            return "llvm-ar".to_owned();
+        }
+    }
+    "ar".to_owned()
+}
+
 fn run(command: &mut Command, what: &str) {
     let display = format!("{:?}", command);
     let status = command
@@ -100,12 +115,13 @@ fn main() {
         path
     } else {
         let path = obj_dir.join("libbrighton_net.a");
-        let mut command = Command::new("llvm-ar");
+        let ar = ar_program();
+        let mut command = Command::new(&ar);
         command.arg("rcs").arg(&path);
         for object in &objects {
             command.arg(object);
         }
-        run(&mut command, "llvm-ar");
+        run(&mut command, &ar);
         path
     };
 

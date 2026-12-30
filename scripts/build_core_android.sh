@@ -19,7 +19,7 @@ export BRIGHTON_CC="${BRIGHTON_CC:-$linker}"
 # wrapper scripts only exist as shell scripts on unix hosts)
 export RUSTFLAGS="${RUSTFLAGS:-} -Clink-arg=--target=aarch64-linux-android${BRIGHTON_ANDROID_API} -Clink-arg=-Wl,-z,max-page-size=16384"
 cd "$root"
-"$root/scripts/build_core_rust.sh" android
+bash "$root/scripts/build_core_rust.sh" android
 python3 scripts/stage_android_core.py \
     --core build/rust/android/libbrighton_core.so \
     --ndk-libs "${prebuilt[0]}/sysroot/usr/lib/aarch64-linux-android" \

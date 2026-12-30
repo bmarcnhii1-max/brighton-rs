@@ -66,7 +66,7 @@ jobs:
       - if: matrix.host == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang ninja-build cmake pkg-config libgtk-3-dev libssl-dev zlib1g-dev libegl-dev libgles-dev patchelf lld liblzma-dev libgl1-mesa-dri
+          sudo apt-get install -y clang llvm ninja-build cmake pkg-config libgtk-3-dev libssl-dev zlib1g-dev libegl-dev libgles-dev patchelf lld liblzma-dev libgl1-mesa-dri
           make BRIGHTON_HOST_CC=clang frame-test ios-gl-es30-test
           cargo test --locked --release -p brighton-core --manifest-path rust/Cargo.toml
           bash scripts/build_core_rust.sh host

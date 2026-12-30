@@ -19,6 +19,21 @@ fn run(command: &mut Command, what: &str) {
     }
 }
 
+/// Archive tool: `BRIGHTON_AR` if set, else `llvm-ar` when on PATH, else `ar`.
+fn ar_program() -> String {
+    if let Some(ar) = env::var_os("BRIGHTON_AR") {
+        return ar.to_string_lossy().into_owned();
+    }
+    let path_var = env::var_os("PATH").unwrap_or_default();
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    for dir in env::split_paths(&path_var) {
+        if dir.join(format!("llvm-ar{exe}")).is_file() {
+            return "llvm-ar".to_owned();
+        }
+    }
+    "ar".to_owned()
+}
+
 fn env_path(name: &str) -> Option<PathBuf> {
     env::var_os(name).map(PathBuf::from)
 }
@@ -65,9 +80,10 @@ fn main() {
                 run(&mut command, "llvm-lib");
             } else {
                 let path = obj_dir.join("libbrighton_host_gl_native.a");
-                let mut command = Command::new("llvm-ar");
+                let ar = ar_program();
+                let mut command = Command::new(&ar);
                 command.arg("rcs").arg(&path);
-                run(&mut command, "llvm-ar");
+                run(&mut command, &ar);
             }
             println!("cargo:rustc-link-search=native={}", obj_dir.display());
             println!("cargo:rustc-link-lib=static=brighton_host_gl_native");
@@ -130,12 +146,13 @@ fn main() {
         path
     } else {
         let path = obj_dir.join("libbrighton_host_gl_native.a");
-        let mut command = Command::new("llvm-ar");
+        let ar = ar_program();
+                let mut command = Command::new(&ar);
         command.arg("rcs").arg(&path);
         for object in &objects {
             command.arg(object);
         }
-        run(&mut command, "llvm-ar");
+        run(&mut command, &ar);
         path
     };
 
