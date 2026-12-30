@@ -38,7 +38,31 @@ pub const APT_CACHE_PATHS: [&str; 4] = [
     "/private/var/mobile/Library/Caches/com.saurik.Cydia/srcpkgcache.bin",
 ];
 pub const CYDIA_PREFERENCES_PATH: &str = "/private/var/mobile/Library/Preferences/com.saurik.Cydia.plist";
+pub const BOOTSTRAP_PATH: &str = "/usr/libexec/brighton-cydia/bootstrap";
+pub const CYDIA_READY_PATH: &str = "/private/var/lib/brighton/cydia-ready";
 pub const DEAD_SOURCE_KEYS: [&str; 1] = ["deb:http://repo666.ultrasn0w.com/:./"];
+
+/// Windows checkouts without `eol=lf` wrote CRLF into the bootstrap script,
+/// which bash rejects (`set -euo pipefail\r`). Strips every carriage return.
+fn strip_carriage_returns(bytes: &[u8]) -> Vec<u8> {
+    bytes.iter().copied().filter(|byte| *byte != 0x0D).collect()
+}
+
+/// Repairs CRLF line endings in an already-installed bootstrap script.
+/// Returns whether the script changed.
+pub fn repair_bootstrap_line_endings(
+    builder: &mut RootFilesystemBuilder,
+) -> Result<bool, HFSPlusError> {
+    if !builder.contains(BOOTSTRAP_PATH) || builder.contains(CYDIA_READY_PATH) {
+        return Ok(false);
+    }
+    let original = builder.contents(BOOTSTRAP_PATH)?;
+    if !original.contains(&0x0D) {
+        return Ok(false);
+    }
+    builder.replace_contents(BOOTSTRAP_PATH, &strip_carriage_returns(&original))?;
+    Ok(true)
+}
 
 fn cydia_source(uri: &str, distribution: &str) -> (String, PlistValue) {
     let mut map = BTreeMap::new();
@@ -451,6 +475,7 @@ pub fn repair_if_needed(
         } else {
             false
         };
+        let bootstrap_changed = repair_bootstrap_line_endings(&mut builder)?;
         let capabilities_changed = ios5 && install_ios5_capability_snapshot(&mut builder)?;
         let activation_changed = if firmware == Firmware::Ios3 {
             RootFilesystemRecipe::apply_hactivation_with_site(
@@ -523,6 +548,7 @@ pub fn repair_if_needed(
             && !activation_changed
             && !services_changed
             && !stashing_changed
+            && !bootstrap_changed
             && !capabilities_changed
         {
             return Ok(false);
@@ -576,6 +602,9 @@ pub fn repair_if_needed(
             && RootFilesystemRecipe::hardware_graphics(&mut verified)?
             && (!cydia || !sources_need_repair(&mut verified)?)
             && (!cydia || apt_methods::is_installed(&mut verified, firmware)?)
+            && (!bootstrap_changed
+                || verified.contains(BOOTSTRAP_PATH)
+                    && !verified.contents(BOOTSTRAP_PATH)?.contains(&0x0D))
             && (!name_changed
                 || verified.contents(name_path)? == builder.contents(name_path)?)
             && verified.file_count() == builder.file_count();
@@ -1008,6 +1037,7 @@ pub fn install(
     if firmware == Firmware::Ios3 {
         prevent_ios3_package_stashing(builder)?;
     }
+    repair_bootstrap_line_endings(builder)?;
     if firmware == Firmware::Ios5 {
         install_ios5_capability_snapshot(builder)?;
     }
@@ -1051,5 +1081,25 @@ pub fn install(
         0,
         0o644,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crlf_bootstrap_script_normalizes_to_lf() {
+        let repaired = strip_carriage_returns(b"#!/bin/bash\r\nset -euo pipefail\r\n");
+        assert_eq!(repaired, b"#!/bin/bash\nset -euo pipefail\n");
+        assert!(!repaired.contains(&0x0D));
+    }
+
+    #[test]
+    fn lf_and_empty_scripts_are_unchanged() {
+        assert_eq!(strip_carriage_returns(b"#!/bin/bash\n"), b"#!/bin/bash\n");
+        assert!(strip_carriage_returns(b"").is_empty());
+        // A lone CR (old Mac ending) goes too, matching the Swift repair.
+        assert_eq!(strip_carriage_returns(b"a\rb"), b"ab");
+    }
 }
 
