@@ -58,6 +58,7 @@ pub fn hooks() -> ThreadHooks {
 }
 
 /// Raw C-compatible hook installer.
+#[no_mangle]
 pub extern "C" fn brighton_thread_set_hooks(
     begin: Option<ThreadBegin>,
     work: Option<ThreadWork>,
@@ -131,6 +132,7 @@ pub fn threads_equal(left: u64, right: u64) -> bool {
 /// # Safety
 /// `diagnostic`, when non-null and `capacity` non-zero, must point to
 /// `capacity` writable bytes.
+#[no_mangle]
 pub unsafe extern "C" fn brighton_thread_begin(
     target_ns: i64,
     diagnostic: *mut c_char,
@@ -161,6 +163,7 @@ pub unsafe extern "C" fn brighton_thread_begin(
 /// # Safety
 /// `state`, when non-null, must be the pointer previously returned by the
 /// installed begin hook and remain valid.
+#[no_mangle]
 pub unsafe extern "C" fn brighton_thread_work(
     state: *mut c_void,
     actual_ns: i64,
@@ -177,6 +180,7 @@ pub unsafe extern "C" fn brighton_thread_work(
 ///
 /// # Safety
 /// Same state requirements as [`brighton_thread_work`].
+#[no_mangle]
 pub unsafe extern "C" fn brighton_thread_pause(state: *mut c_void) {
     if !state.is_null() {
         if let Some(pause) = load_hooks().pause {
@@ -189,6 +193,7 @@ pub unsafe extern "C" fn brighton_thread_pause(state: *mut c_void) {
 ///
 /// # Safety
 /// Same state requirements as [`brighton_thread_work`].
+#[no_mangle]
 pub unsafe extern "C" fn brighton_thread_end(state: *mut c_void) {
     if !state.is_null() {
         if let Some(end) = load_hooks().end {
@@ -305,6 +310,7 @@ pub fn select_cpus(allowed: &[u8], capacities: &[u32], selected: &mut [u8]) -> u
 /// # Safety
 /// All pointers must be non-null (or the function returns 0) and point to at
 /// least `count` elements. If `selected` is non-null it must be writable.
+#[no_mangle]
 pub unsafe extern "C" fn brighton_thread_select_cpus(
     allowed: *const u8,
     capacities: *const u32,

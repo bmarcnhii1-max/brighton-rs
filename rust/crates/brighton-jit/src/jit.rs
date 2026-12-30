@@ -70,6 +70,12 @@ pub fn debugger_attached() -> bool {
     }
 }
 
+/// C ABI wrapper for [`debugger_attached`] (`brighton_jit.h`).
+#[no_mangle]
+pub extern "C" fn brighton_jit_debugger_attached() -> bool {
+    debugger_attached()
+}
+
 /// Allocates `size` bytes of executable memory.
 ///
 /// On success returns the execute address and stores the write alias in
@@ -81,6 +87,7 @@ pub fn debugger_attached() -> bool {
 /// `writable` and `mode`, when non-null, must be valid pointers to writable
 /// memory. When non-null the returned pointers must eventually be passed to
 /// [`brighton_jit_release`] with the same `size`.
+#[no_mangle]
 pub unsafe extern "C" fn brighton_jit_allocate(
     size: usize,
     writable: *mut *mut u8,
@@ -129,6 +136,7 @@ pub unsafe extern "C" fn brighton_jit_allocate(
 /// `executable` and `writable` must point to mappings returned by
 /// [`brighton_jit_allocate`], with at least `length` bytes accessible from
 /// the passed offsets.
+#[no_mangle]
 pub unsafe extern "C" fn brighton_jit_invalidate(
     executable: *mut u8,
     writable: *mut u8,
@@ -146,6 +154,7 @@ pub unsafe extern "C" fn brighton_jit_invalidate(
 /// # Safety
 /// `executable`, `writable` and `size` must be exactly the values returned
 /// by [`brighton_jit_allocate`], and the region must not be used afterwards.
+#[no_mangle]
 pub unsafe extern "C" fn brighton_jit_release(
     executable: *mut u8,
     writable: *mut u8,
@@ -177,6 +186,7 @@ pub fn flag_store(flag: &AtomicI32, value: i32) {
 /// `flag` must be non-null, properly aligned and point to storage that is
 /// valid for atomic access on all participating threads (e.g. an
 /// `AtomicI32` or the Rust static backing the C flag).
+#[no_mangle]
 pub unsafe extern "C" fn brighton_flag_load(flag: *const i32) -> i32 {
     // SAFETY: AtomicI32 has the same layout/alignment as i32; caller
     // guarantees the pointer is valid for atomic access.
@@ -189,6 +199,7 @@ pub unsafe extern "C" fn brighton_flag_load(flag: *const i32) -> i32 {
 /// # Safety
 /// Same requirements as [`brighton_flag_load`]; `flag` must point to mutable
 /// storage valid for atomic access.
+#[no_mangle]
 pub unsafe extern "C" fn brighton_flag_store(flag: *mut i32, value: i32) {
     // SAFETY: AtomicI32 has the same layout/alignment as i32; caller
     // guarantees the pointer is valid for atomic access.

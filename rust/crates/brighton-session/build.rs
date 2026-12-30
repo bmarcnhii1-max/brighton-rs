@@ -115,7 +115,8 @@ fn main() {
     if is_windows {
         println!("cargo:rustc-link-lib=ws2_32");
         println!("cargo:rustc-link-lib=bcrypt");
-    } else if target.contains("linux") || target.contains("android") {
+    } else if target.contains("linux") && !target.contains("android") {
+        // android keeps pthread inside libc, and newer NDK sysroots ship no libpthread stub
         println!("cargo:rustc-link-lib=pthread");
     }
 }

@@ -78,7 +78,7 @@ def stage(args):
                     continue
                 if Path(dependency).name != dependency:
                     raise ValueError(f"invalid dependency name: {dependency}")
-                candidate = next((directory / dependency for directory in [args.swift_libs, args.ndk_libs]
+                candidate = next((directory / dependency for directory in [args.ndk_libs]
                                   if (directory / dependency).is_file()), None)
                 if candidate is None:
                     raise ValueError(f"missing android dependency of {name}: {dependency}")
@@ -110,7 +110,6 @@ def stage(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--core", type=Path, required=True)
-    parser.add_argument("--swift-libs", type=Path, required=True)
     parser.add_argument("--ndk-libs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--api", type=int, required=True)

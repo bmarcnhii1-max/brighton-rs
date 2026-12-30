@@ -14,6 +14,15 @@ pub use brighton_session::{
     BRIGHTON_SESSION_STORAGE,
 };
 
+// JIT/thread helpers from `brighton_jit.h`, linked by the desktop and JNI
+// hosts (the Swift core exported them from the C objects in `core/jit`).
+pub use brighton_jit::{
+    brighton_flag_load, brighton_flag_store, brighton_jit_allocate, brighton_jit_debugger_attached,
+    brighton_jit_invalidate, brighton_jit_release, brighton_thread_begin, brighton_thread_end,
+    brighton_thread_pause, brighton_thread_select_cpus, brighton_thread_set_hooks,
+    brighton_thread_work,
+};
+
 // `brighton_ios_prepare_with_options` / `brighton_ios_prepare_for_device` flags.
 pub const BRIGHTON_PREPARE_CYDIA: u32 = 1;
 pub const BRIGHTON_PREPARE_CERTIFICATES: u32 = 2;

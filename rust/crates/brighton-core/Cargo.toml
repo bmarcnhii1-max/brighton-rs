@@ -8,4 +8,5 @@ license.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+brighton-jit = { path = "../brighton-jit" }
 brighton-session = { path = "../brighton-session" }

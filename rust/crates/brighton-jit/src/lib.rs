@@ -10,9 +10,9 @@ pub mod jit;
 pub mod thread;
 
 pub use jit::{
-    brighton_flag_load, brighton_flag_store, brighton_jit_allocate, brighton_jit_invalidate,
-    brighton_jit_release, debugger_attached, flag_load, flag_store, last_error, JitMode, JitRegion,
-    EINVAL, EIO,
+    brighton_flag_load, brighton_flag_store, brighton_jit_allocate, brighton_jit_debugger_attached,
+    brighton_jit_invalidate, brighton_jit_release, debugger_attached, flag_load, flag_store,
+    last_error, JitMode, JitRegion, EINVAL, EIO,
 };
 pub use thread::{
     brighton_thread_begin, brighton_thread_end, brighton_thread_pause, brighton_thread_select_cpus,

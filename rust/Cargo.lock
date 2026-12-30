@@ -24,6 +24,7 @@ dependencies = [
 name = "brighton-core"
 version = "0.1.0"
 dependencies = [
+ "brighton-jit",
  "brighton-session",
 ]
 
