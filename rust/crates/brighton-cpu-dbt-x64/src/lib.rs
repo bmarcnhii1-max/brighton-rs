@@ -1,34 +1,31 @@
 //! Executable x86-64 host backend for `brighton-cpu-dbt`.
 //!
-//! The original Swift engine links `core/rust` as a static library and calls
-//! its C ABI (`brighton_x64_runtime`, `brighton_x64_compile_block`,
-//! `brighton_tlb_refill`, `brighton_interpret_in_place`). This crate compiles
-//! the same pure-Rust sources (`core/rust/src/{mmu,cpu,compiler,interpreter,x64}.rs`)
-//! directly into the workspace and wires them to the `brighton-cpu-dbt` trait
-//! boundaries. No C compiler or FFI shim is required.
+//! Compiles the x86-64 DBT runtime sources (`src/dbtr/{mmu,cpu,compiler,interpreter,x64}.rs`,
+//! originally the legacy `core/rust` helper) directly into the workspace and wires
+//! them to the `brighton-cpu-dbt` trait boundaries. No C compiler or FFI shim
+//! is required.
 
 #![allow(dead_code, unused_imports, non_snake_case)]
 
 use core::ptr;
 
-#[path = "../../../../core/rust/src/mmu.rs"]
+#[path = "dbtr/mmu.rs"]
 mod mmu;
-#[path = "../../../../core/rust/src/cpu.rs"]
+#[path = "dbtr/cpu.rs"]
 mod cpu;
 
-#[path = "../../../../core/rust/src/compiler.rs"]
+#[path = "dbtr/compiler.rs"]
 pub mod compiler;
-#[path = "../../../../core/rust/src/interpreter.rs"]
+#[path = "dbtr/interpreter.rs"]
 pub mod interpreter;
-#[path = "../../../../core/rust/src/x64.rs"]
+#[path = "dbtr/x64.rs"]
 pub mod x64;
 
 pub mod backend;
 
 pub use backend::{ExecutableJit, X64Compiler, X64Host};
 
-/// Mirror of `struct brighton_tlb` in `core/rust/include/brighton_rust.h` and
-/// `core/rust/src/lib.rs`.
+/// Mirror of the legacy C ABI `struct brighton_tlb`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Tlb {
@@ -95,7 +92,7 @@ pub(crate) fn is_code_page(tlb: &Tlb, physical: u32) -> bool {
 }
 
 /// Walks the guest page tables and fills one extended TLB entry, the same
-/// contract as `core/rust/src/lib.rs::brighton_tlb_refill`.
+/// contract as the legacy `brighton_tlb_refill` C ABI.
 ///
 /// # Safety
 /// `tlb` must point to a live block whose arrays hold `entries` words each.

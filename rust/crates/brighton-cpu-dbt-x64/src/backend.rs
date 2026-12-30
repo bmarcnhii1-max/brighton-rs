@@ -75,7 +75,7 @@ impl JitMemory for ExecutableJit {
 }
 
 /// Adapts `brighton-cpu-dbt`'s slice-based compiler contract to the
-/// `core/rust/src/x64.rs` C-shaped compiler.
+/// `dbtr/x64.rs` C-shaped compiler.
 #[derive(Default)]
 pub struct X64Compiler;
 
@@ -163,7 +163,7 @@ impl X64Compiler {
     }
 }
 
-/// Executes translated blocks through the `core/rust` x86-64 runtime.
+/// Executes translated blocks through the `dbtr` x86-64 runtime.
 pub struct X64Host {
     layout: X64Runtime,
     tlb: Box<Tlb>,

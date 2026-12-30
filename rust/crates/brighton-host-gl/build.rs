@@ -53,7 +53,6 @@ fn main() {
         format!("-I{}", root.join("core").join("crypto").join("include").display()),
         format!("-I{}", root.join("core").join("compression").join("include").display()),
         format!("-I{}", root.join("core").join("net").join("include").display()),
-        format!("-I{}", root.join("core").join("rust").join("include").display()),
         format!("-I{}", root.join("core").join("net").join("port").display()),
         format!("-I{}", root.join("core").join("net").join("lwip").join("src").join("include").display()),
         format!("-I{}", root.join("core").join("session").display()),
