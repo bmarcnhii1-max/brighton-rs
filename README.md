@@ -43,16 +43,14 @@ tests and android aar.
   `brighton-core` plus the Rust CLI tools `BrightonIOSPrep`/`BrightonDiskTool`
   in `brighton-tools`); waves 0–7 are ported and `cargo test --manifest-path
   rust/Cargo.toml --workspace` passes (149 suites, 891 tests). [rust
-  cutover](docs/rust-cutover.md) covers build commands, verified guest state
-  and the remaining Swift removal steps. On Windows x86-64 the Rust engine boots
+  cutover](docs/rust-cutover.md) covers build commands and verified guest state.
+  On Windows x86-64 the Rust engine boots
   to the SpringBoard lock screen with real host GL and answers guest SSH under
   both the interpreter (`BRIGHTON_NO_DBT=1`) and the x86-64 DBT/JIT (verified;
   non-x86-64 falls back to the interpreter). The x86-64 DBT reaches
   Swift-JIT-level throughput (178.72 MIPS average over 60 s, 301.8 MIPS busy
-  rate). Swift sources in `engine/`, `tests/swift/`, `Package.swift` and
-  `core/rust` stay only as reference for now; Swift is only needed for the
-  `--engine swift` fallback. Linux/macOS packaging, Android native staging and
-  the Flutter GUI runtime are not yet verified/done on the Rust path.
+  rate). The Swift engine sources are removed; Linux/macOS packaging still
+  needs a run on those hosts.
 - [engine and core](docs/engine/architecture.md) cover the armv7 cpu, devices, networking and session abi.
 - [app/flutter](app/flutter/README.md) contains the desktop and android interface.
 - [android](docs/hosts/android.md) contains the runtime module for android apps.

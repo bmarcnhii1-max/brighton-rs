@@ -409,10 +409,16 @@ lock-screen screenshot from the verified interpreter run is at
 `C:\Users\User\AppData\Local\Temp\brighton-gl-smoke2\brighton-ui-frame.png`
 (local artifact, not checked in).
 
-## remaining steps to remove Swift
+## Swift removal (done)
 
-Exact removal checklist now that the CLI tools, DBT and interpreter guest paths
-are verified on Windows x86-64:
+Done: Swift engine sources (`engine/`, `tests/swift/`, `Package.swift`,
+`tools/ios-prep`, `tools/disk-tool`), the legacy `core/rust` helper crate
+(its DBT sources now live in `brighton-cpu-dbt-x64/src/dbtr/`), the Swift
+branches in `build.py`/`Makefile`/packaging/CI and the Android Swift+OpenSSL
+build (now `scripts/build_core_rust.sh android`, verified with NDK 27 and the
+JNI lib linked locally) are removed. The checklist below is kept as the
+record of what was removed. Still open: Linux/macOS packaging runs on those
+hosts and a full Android APK build in CI.
 
 1. **CLI tools — done (Rust).** `BrightonIOSPrep` and `BrightonDiskTool` are
    built from `rust/crates/brighton-tools` (same CLI and exit codes as the
@@ -513,9 +519,9 @@ are verified on Windows x86-64:
   synchronous `IOSCall` adapter runs guest routines (`malloc`, `memset`,
   `memcmp`, IOSurface locks) on the real CPU until `RETURN_ADDRESS`, restoring
   hook CPU state around the nested run.
-- `scripts/build_rust.sh` and the SwiftPM `BrightonRust` target are untouched;
-  they still build the legacy `core/rust` (`brighton_rs`) helper used by the
-  Swift engine during the transition, and are deleted in step 3 above.
+- `scripts/build_rust.sh`, the SwiftPM `BrightonRust` target and the legacy
+  `core/rust` crate are deleted; the DBT sources it held now live in
+  `brighton-cpu-dbt-x64/src/dbtr/`.
 - `brighton-host-gl/build.rs` compiles every `app/native/*.c` into a static
   library at cargo build time (`clang`, `llvm-lib` on Windows / `llvm-ar`
   elsewhere) and links `libEGL`, `libGLESv2`, `z` (plus `m`/`pthread` outside

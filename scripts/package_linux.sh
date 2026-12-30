@@ -10,7 +10,7 @@ name="Brighton-v${version:?missing app version}-linux-$arch"
 mkdir -p build/dist
 stage=$(mktemp -d "$PWD/build/dist/linux.XXXXXX")
 
-build_args=(--output "$stage/runtime" --engine "${BRIGHTON_ENGINE:-rust}")
+build_args=(--output "$stage/runtime")
 if [[ ${BRIGHTON_DESKTOP_ONLY:-0} == 1 ]]; then
   build_args+=(--desktop-only)
 fi

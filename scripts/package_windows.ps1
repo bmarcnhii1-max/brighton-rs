@@ -1,6 +1,4 @@
 param(
-    [ValidateSet('rust', 'swift')]
-    [string]$Engine = $(if ($env:BRIGHTON_ENGINE) { $env:BRIGHTON_ENGINE } else { 'rust' }),
     [switch]$DesktopOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -19,11 +17,11 @@ $version = (Select-String '^version: (\S+)' app/flutter/pubspec.yaml).Matches.Gr
 $name = "Brighton-v$version-windows-$arch"
 $runtime = Join-Path $stage 'runtime'
 
-# Rust engine is the default. Without -DesktopOnly the Rust CLI tools
+# The Rust engine is the only engine. Without -DesktopOnly the Rust CLI tools
 # (BrightonIOSPrep/BrightonDiskTool) are built from rust/crates/brighton-tools;
-# -DesktopOnly skips them. The default Rust build needs no Swift toolchain.
+# -DesktopOnly skips them.
 $buildArgs = @('-3', '-B', '-m', 'windows', '--output', $runtime,
-    '--engine', $Engine, '--graphics', $env:BRIGHTON_GRAPHICS, '--zlib', $env:BRIGHTON_ZLIB)
+    '--graphics', $env:BRIGHTON_GRAPHICS, '--zlib', $env:BRIGHTON_ZLIB)
 if ($DesktopOnly) { $buildArgs += '--desktop-only' }
 & py @buildArgs
 Push-Location app/flutter

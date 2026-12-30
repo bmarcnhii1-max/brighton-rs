@@ -18,7 +18,7 @@ def copy_libraries(binaries, search, dest):
 
 
 def stage_runtime(binaries, search, dest, patchelf):
-    # the swift driver leaves a toolchain rpath even with -no-stdlib-rpath
+    # pin the runtime search path to the bundled libraries
     for binary in binaries:
         subprocess.run([patchelf, "--page-size", "16384", "--set-rpath", "$ORIGIN", binary], check=True)
     copy_libraries(binaries, search, dest)

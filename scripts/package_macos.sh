@@ -8,12 +8,9 @@ mkdir -p build/dist
 stage=$(mktemp -d "$PWD/build/dist/macos.XXXXXX")
 mkdir "$stage/image"
 
-build_args=(--output "$stage/runtime" --engine "${BRIGHTON_ENGINE:-rust}" --cc "$(xcrun --find clang)")
+build_args=(--output "$stage/runtime" --cc "$(xcrun --find clang)")
 if [[ ${BRIGHTON_DESKTOP_ONLY:-0} == 1 ]]; then
   build_args+=(--desktop-only)
-elif [[ ${BRIGHTON_ENGINE:-rust} == swift ]]; then
-  # only the legacy Swift desktop engine needs swiftc; the CLI tools are Rust
-  build_args+=(--swift "$(xcrun --find swiftc)")
 fi
 python3 -B -m macos "${build_args[@]}" \
   --graphics "${BRIGHTON_GRAPHICS:?set the path to the native angle sdk}"

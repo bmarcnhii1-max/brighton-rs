@@ -1,15 +1,13 @@
 # build
 
-the desktop engine is now the pure-Rust `rust/crates/brighton-core`
-(`docs/rust-cutover.md`). `build.py` and the `Makefile` default to the Rust
-engine; the legacy Swift engine stays selectable with
-`BRIGHTON_ENGINE=swift` / `--engine swift` while its sources are removed.
+the desktop engine is the pure-Rust `rust/crates/brighton-core`
+(`docs/rust-cutover.md`). `build.py` and the `Makefile` build only the Rust
+engine; the legacy Swift engine sources are removed.
 
 ## rust desktop runtime
 
 install rust (cargo), clang, openssl, zlib, egl and gles, python 3, curl,
-dpkg-deb and openssh. swift is only needed for the legacy `--engine swift`
-fallback; the default Rust build (core, `brighton-desktop` and the Rust CLI
+dpkg-deb and openssh. the Rust build (core, `brighton-desktop` and the Rust CLI
 tools `BrightonIOSPrep`/`BrightonDiskTool` from `brighton-tools`) needs no
 Swift toolchain.
 
@@ -22,10 +20,9 @@ make desktop-rust                        # brighton-desktop only, explicit targe
 ```
 
 - `make desktop` builds `brighton-desktop` against the Rust static library and
-  runs `make ios-prep` (cargo build of `brighton-tools`) for the CLI tools;
-  set `BRIGHTON_ENGINE=swift` for the legacy Swift build.
-- `make test` runs the C, Rust (`brighton-core` cargo), Python and remaining
-  Swift tests. the jit tests need arm64.
+  runs `make ios-prep` (cargo build of `brighton-tools`) for the CLI tools.
+- `make test` runs the C tests, the full Rust workspace tests (`cargo test
+  --workspace`) and the Python tests.
 - `make core-rust` stages the Rust core and CLI tools via
   `scripts/build_core_rust.sh host`.
 - see [rust cutover](../rust-cutover.md) for the full build/packaging matrix,
@@ -59,8 +56,9 @@ meow.
 > no GL errors. x86-64 DBT throughput now matches the Swift JIT parity target:
 > 10.72B retired in 60 s = 178.72 MIPS average / 301.8 MIPS busy rate, with the
 > lock screen reached at ~48.6 s under JIT. Non-x86-64 targets and
-> `BRIGHTON_NO_DBT=1` use the interpreter. Linux/macOS packaging, Android native
-> staging and the Flutter GUI runtime are not yet verified/done on the Rust path.
+> `BRIGHTON_NO_DBT=1` use the interpreter. Android native staging (Rust core +
+> JNI) and the Flutter GUI runtime are verified on Windows; Linux/macOS
+> packaging still needs a run on those hosts.
 
 ## host GL smoke (`boot_guest_gl`)
 
@@ -97,20 +95,17 @@ translation diagnostics.
 
 ## android native build
 
-the scripts target arm64-v8a and api 28. the android core still uses the
-Swift/legacy build during the transition (switching it to
-`scripts/build_core_rust.sh android` is tracked in
-[rust cutover](../rust-cutover.md)). install the swift android sdk with its
-`setup-android-sdk.sh`, then point the build at the ndk and openssl.
+the scripts target arm64-v8a and api 28. the android core is the Rust
+`brighton-core` (`scripts/build_core_android.sh` drives
+`scripts/build_core_rust.sh android` and stages `libbrighton_core.so` with
+`scripts/stage_android_core.py`); no Swift SDK or OpenSSL is needed. point the
+build at the ndk (rust needs the `aarch64-linux-android` target):
 
 ```bash
 export BRIGHTON_NDK=/path/to/android-ndk
-export BRIGHTON_OPENSSL=/path/to/openssl-android28
 make android
 ./scripts/build_jni_android.sh
 ```
-
-if you need to build openssl, set `BRIGHTON_OPENSSL_SOURCE` and run `scripts/build_openssl_android.sh`. use `BRIGHTON_SWIFT_SDKS` and `BRIGHTON_SWIFT_SDK` to choose the swift sdk directory and name.
 
 ## android aar
 
@@ -135,12 +130,5 @@ the aar is at `android/build/outputs/aar/brighton-android-release.aar`. it inclu
 
 point the test at a prepared ios 6.1.6 directory with `kernel.macho`, `tree.bin` and `disk.hfs`.
 
-the existing boot test still runs through the Swift test target while the
-Swift reference sources remain in tree:
-
-```bash
-BRIGHTON_BOOT_IOS=/path/to/10B500 BRIGHTON_BOOT_SECONDS=60 \
-  swift test --build-system native --filter BrightonDeviceBootTests.testBootLog
-```
-
-the test writes the kernel log and opens a private disk mapping. set `BRIGHTON_BOOT_OUT` to save the last frame. the Rust engine's live guest checks are `boot_guest_gl` and `boot_guest` (above); verification status is tracked in [rust cutover](../rust-cutover.md).
+the live guest checks are the Rust `boot_guest_gl` and `boot_guest` binaries
+(above); verification status is tracked in [rust cutover](../rust-cutover.md).

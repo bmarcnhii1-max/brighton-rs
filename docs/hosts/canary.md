@@ -30,11 +30,11 @@ in actions. tags ending in `-stable` mark stable releases.
 
 ## android
 
-the android native core still uses the Swift/legacy build during the
-transition (see [rust cutover](../rust-cutover.md)). use jdk 17, android sdk
-35, an android swift sdk configured with its `setup-android-sdk.sh`, and the
+the android native core is the Rust `brighton-core` (see
+[rust cutover](../rust-cutover.md)). use jdk 17, android sdk
+35, and the
 rust `aarch64-linux-android` target. set
-`BRIGHTON_NDK` and `BRIGHTON_OPENSSL` as described in the
+`BRIGHTON_NDK` as described in the
 [native build guide](build.md#android-native-build). put `apksigner` and
 `zipalign` from android build-tools on your path. on linux arm64, follow
 the [android host tool overrides](android.md#flutter-app). the native
