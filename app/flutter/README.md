@@ -20,12 +20,12 @@ build the flutter app from this directory on the matching host.
 put the entire desktop runtime output in `runtime` next to the executable
 (`Contents/MacOS/runtime` on macos). from a checkout the app can also find
 `build/<host>/bin` or `.build/release`. use `BRIGHTON_RUNTIME_DIR` to override it.
-the first start needs python 3.11 or later (`py -3` on windows), internet access
+the first start needs python 3.11 or later (`py -3`, `python` or `python3` on windows), internet access
 and free space for the firmware and disk. `BRIGHTON_PYTHON` can set the interpreter.
 
-choose a firmware in the console and press **Start**. brighton downloads the
+choose a firmware and disk size (2, 4, 8 or 16 GiB) and press **Start**. brighton downloads the
 pinned apple ipsw, checks its size and sha-256, prepares the disk and starts ios.
-each build has its own persistent disk. `BRIGHTON_DATA_DIR` overrides the app's
+new disks default to 4 GiB. changing the size does not resize an existing disk. `BRIGHTON_DATA_DIR` overrides the app's
 guest data directory. the default on linux is
 `${XDG_DATA_HOME:-~/.local/share}/brighton/guests`.
 
