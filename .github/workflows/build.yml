@@ -15,43 +15,41 @@ permissions:
   contents: read
 
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - id: matrix
+        env:
+          PLATFORMS: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || '' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          platforms = [
+            {"host": "linux", "arch": "x64", "key": "linux-x64", "runner": "ubuntu-24.04", "extension": "tar.gz"},
+            {"host": "linux", "arch": "arm64", "key": "linux-arm64", "runner": "ubuntu-24.04-arm", "extension": "tar.gz"},
+            {"host": "windows", "arch": "x64", "key": "windows-x64", "runner": "windows-2022", "extension": "zip"},
+            {"host": "macos", "arch": "arm64", "key": "macos-arm64", "runner": "macos-15", "extension": "dmg"},
+            {"host": "macos", "arch": "x64", "key": "macos-x64", "runner": "macos-15-intel", "extension": "dmg"},
+            {"host": "android", "arch": "arm64", "key": "android-arm64", "runner": "ubuntu-24.04", "extension": "apk"},
+          ]
+          wanted = [k.strip() for k in os.environ.get("PLATFORMS", "").split(",") if k.strip()]
+          if wanted:
+              known = {p["key"] for p in platforms}
+              unknown = [k for k in wanted if k not in known]
+              if unknown:
+                  raise SystemExit(f"unknown platforms: {unknown}")
+              platforms = [p for p in platforms if p["key"] in wanted]
+          print("value=" + json.dumps({"include": platforms}))
+          PY
+
   build:
+    needs: prepare
     name: ${{ matrix.host }} ${{ matrix.arch }}
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == '' || contains(inputs.platforms, matrix.key)
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - host: linux
-            arch: x64
-            key: linux-x64
-            runner: ubuntu-24.04
-            extension: tar.gz
-          - host: linux
-            arch: arm64
-            key: linux-arm64
-            runner: ubuntu-24.04-arm
-            extension: tar.gz
-          - host: windows
-            arch: x64
-            key: windows-x64
-            runner: windows-2022
-            extension: zip
-          - host: macos
-            arch: arm64
-            key: macos-arm64
-            runner: macos-15
-            extension: dmg
-          - host: macos
-            arch: x64
-            key: macos-x64
-            runner: macos-15-intel
-            extension: dmg
-          - host: android
-            arch: arm64
-            key: android-arm64
-            runner: ubuntu-24.04
-            extension: apk
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
