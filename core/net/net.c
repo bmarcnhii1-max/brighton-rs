@@ -21,7 +21,14 @@
 #include <time.h>
 #if defined(_WIN32)
 #include <bcrypt.h>
+#elif defined(__ANDROID__)
+/* bionic only declares getrandom() for API >= 28, while the NdK clang driver
+   defaults to the minimum API when no "android28" target suffix is given */
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #elif !defined(__APPLE__)
+#include <errno.h>
 #include <sys/random.h>
 #endif
 
@@ -163,6 +170,10 @@ uint32_t brighton_net_random(void) {
 #elif defined(_WIN32)
     if (BCryptGenRandom(NULL, (PUCHAR)&value, sizeof(value), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
         abort();
+#elif defined(__ANDROID__)
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || read(fd, &value, sizeof value) != (ssize_t)sizeof value) abort();
+    close(fd);
 #else
     while (getrandom(&value, sizeof value, 0) != (ssize_t)sizeof value) {
         if (errno != EINTR) abort();
