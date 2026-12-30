@@ -27,6 +27,7 @@ pub struct BrightonGlFrame {
     pub top_origin: u32,
 }
 
+#[cfg(not(brighton_no_native_gl))]
 extern "C" {
     pub fn brighton_ios_gl_create(share: u32, output: *mut u32) -> i32;
     pub fn brighton_ios_gl_current(id: u32) -> i32;
@@ -97,6 +98,55 @@ extern "C" {
     pub fn brighton_stats_name(index: usize) -> *const c_char;
     pub fn brighton_stats_read(values: *mut u64, count: usize) -> usize;
 }
+
+/// Stub implementations used when `BRIGHTON_GRAPHICS`/`BRIGHTON_ZLIB` are not
+/// set (see `build.rs`): every entry point reports an error instead of
+/// touching a GPU, so the workspace still builds and tests without the SDKs.
+#[cfg(brighton_no_native_gl)]
+mod native_stubs {
+    use super::*;
+    const UNAVAILABLE: i32 = -1;
+    pub unsafe extern "C" fn brighton_ios_gl_create(_share: u32, _output: *mut u32) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_current(_id: u32) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_destroy(_id: u32) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_execute(
+        _id: u32, _slot: u32, _words: *const u32, _count: usize,
+        _memory: GlMemoryFunction, _owner: *mut c_void, _output: *mut u32,
+    ) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_error(_id: u32, _error: u32) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_arity(_slot: u32) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_string(
+        _id: u32, _name: u32, _output: *mut c_char, _capacity: u32, _length: *mut u32,
+    ) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_image_bind(
+        _id: u32, _key: u32, _width: u32, _height: u32, _created: *mut u32,
+    ) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_image_upload(
+        _id: u32, _key: u32, _pixels: *const u8, _stride: u32, _width: u32, _height: u32, _format: i32,
+    ) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_image_read(
+        _id: u32, _key: u32, _pixels: *mut u8, _stride: u32, _width: u32, _height: u32, _format: i32,
+    ) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_image_present(_id: u32, _key: u32) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_image_destroy(_key: u32) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_drawable(
+        _id: u32, _operation: u32, _key: u32, _width: u32, _height: u32,
+    ) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_acquire(_texture: u32, _frame: *mut BrightonGlFrame) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_release(_lease: u64) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_has_frame() -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_repeat() -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_ios_gl_panel_lit(_lit: i32) {}
+    pub unsafe extern "C" fn brighton_egl_acquire() -> *mut c_void { core::ptr::null_mut() }
+    pub unsafe extern "C" fn brighton_egl_release(_display: *mut c_void) -> i32 { UNAVAILABLE }
+    pub unsafe extern "C" fn brighton_stats_enable(_enabled: i32) {}
+    pub unsafe extern "C" fn brighton_stats_count() -> usize { 0 }
+    pub unsafe extern "C" fn brighton_stats_name(_index: usize) -> *const c_char { core::ptr::null() }
+    pub unsafe extern "C" fn brighton_stats_read(_values: *mut u64, _count: usize) -> usize { 0 }
+}
+
+#[cfg(brighton_no_native_gl)]
+pub use native_stubs::*;
 
 /// Registers the native EGL/GLES bridge as the session's host GL backend.
 pub fn register_host_gl_backend() -> i32 {

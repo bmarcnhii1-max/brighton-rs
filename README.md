@@ -42,7 +42,7 @@ tests and android aar.
 - the desktop engine is the pure-Rust workspace in `rust/` (22 crates,
   `brighton-core` plus the Rust CLI tools `BrightonIOSPrep`/`BrightonDiskTool`
   in `brighton-tools`); waves 0–7 are ported and `cargo test --manifest-path
-  rust/Cargo.toml --workspace` passes (149 suites, 891 tests). [rust
+  rust/Cargo.toml --workspace` passes (149 suites, 894 tests). [rust
   cutover](docs/rust-cutover.md) covers build commands and verified guest state.
   On Windows x86-64 the Rust engine boots
   to the SpringBoard lock screen with real host GL and answers guest SSH under

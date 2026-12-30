@@ -1,9 +1,8 @@
 //! Builds the existing native host GL bridge (`app/native/*.c`) into a small
 //! static library and links the ANGLE/zlib SDKs for the Rust host example.
 //!
-//! The graphics SDK defaults to `D:\dev\sdks\angle-windows-x64` and the zlib
-//! SDK to `D:\dev\sdks\zlib-windows-x64` on Windows; override them with
-//! `BRIGHTON_GRAPHICS` / `BRIGHTON_ZLIB` (or `--config` env vars).
+//! The graphics and zlib SDK roots must be provided with `BRIGHTON_GRAPHICS`
+//! and `BRIGHTON_ZLIB` (the ANGLE and zlib SDK directories).
 
 use std::env;
 use std::fs;
@@ -20,10 +19,8 @@ fn run(command: &mut Command, what: &str) {
     }
 }
 
-fn env_path(name: &str, default: &str) -> PathBuf {
-    env::var_os(name)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(default))
+fn env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name).map(PathBuf::from)
 }
 
 fn main() {
@@ -43,8 +40,40 @@ fn main() {
     let is_windows = target.contains("windows");
     let clang = env::var("BRIGHTON_CC").unwrap_or_else(|_| "clang".to_owned());
 
-    let graphics = env_path("BRIGHTON_GRAPHICS", r"D:\dev\sdks\angle-windows-x64");
-    let zlib = env_path("BRIGHTON_ZLIB", r"D:\dev\sdks\zlib-windows-x64");
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=BRIGHTON_GRAPHICS");
+    println!("cargo:rerun-if-env-changed=BRIGHTON_ZLIB");
+    println!("cargo:rerun-if-env-changed=BRIGHTON_CC");
+
+    let (graphics, zlib) = match (env_path("BRIGHTON_GRAPHICS"), env_path("BRIGHTON_ZLIB")) {
+        (Some(graphics), Some(zlib)) => (graphics, zlib),
+        _ => {
+            // No ANGLE/zlib SDKs configured: build an empty native archive and
+            // let the crate use its stub implementations, so the workspace
+            // still builds and tests everywhere. Set BRIGHTON_GRAPHICS and
+            // BRIGHTON_ZLIB to the SDK roots for the real bridge.
+            println!(
+                "cargo:warning=BRIGHTON_GRAPHICS/BRIGHTON_ZLIB not set; \
+                 building brighton-host-gl without the native EGL bridge \
+                 (see docs/hosts/build.md)"
+            );
+            println!("cargo:rustc-cfg=brighton_no_native_gl");
+            if is_windows {
+                let path = obj_dir.join("brighton_host_gl_native.lib");
+                let mut command = Command::new("llvm-lib");
+                command.arg(format!("/out:{}", path.display()));
+                run(&mut command, "llvm-lib");
+            } else {
+                let path = obj_dir.join("libbrighton_host_gl_native.a");
+                let mut command = Command::new("llvm-ar");
+                command.arg("rcs").arg(&path);
+                run(&mut command, "llvm-ar");
+            }
+            println!("cargo:rustc-link-search=native={}", obj_dir.display());
+            println!("cargo:rustc-link-lib=static=brighton_host_gl_native");
+            return;
+        }
+    };
 
     let mut include_flags = vec![
         format!("-I{}", native_dir.display()),
@@ -69,11 +98,7 @@ fn main() {
     sources.sort();
     assert!(!sources.is_empty(), "app/native sources not found");
 
-    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", native_dir.display());
-    println!("cargo:rerun-if-env-changed=BRIGHTON_GRAPHICS");
-    println!("cargo:rerun-if-env-changed=BRIGHTON_ZLIB");
-    println!("cargo:rerun-if-env-changed=BRIGHTON_CC");
 
     let mut objects = Vec::new();
     for (index, source) in sources.iter().enumerate() {

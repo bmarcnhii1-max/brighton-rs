@@ -2,6 +2,7 @@
 //!
 //! Usage:
 //!   cargo run --release -p brighton-host-gl --bin boot_guest_gl -- [seconds] [guest-dir] [output-dir]
+//! The guest directory can also come from `BRIGHTON_GUEST_DIR`.
 //!
 //! Requires `libEGL.dll` / `libGLESv2.dll` next to the executable or on PATH
 //! (the ANGLE SDK `bin/` directory).
@@ -134,7 +135,11 @@ fn main() {
     let guest = args
         .next()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\dev\brighton-data\guests\10B500"));
+        .or_else(|| std::env::var_os("BRIGHTON_GUEST_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| {
+            eprintln!("usage: boot_guest_gl [seconds] <guest-dir> [output-dir] (or set BRIGHTON_GUEST_DIR)");
+            std::process::exit(2);
+        });
     let output = args
         .next()
         .map(PathBuf::from)

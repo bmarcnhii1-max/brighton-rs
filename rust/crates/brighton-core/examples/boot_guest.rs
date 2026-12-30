@@ -1,7 +1,7 @@
 //! Smoke-boot the real 10B500 guest through the C ABI.
 //!
 //! Usage: cargo run --release -p brighton-core --example boot_guest [seconds] [guest-dir]
-//! The guest directory defaults to `D:\dev\brighton-data\guests\10B500` and
+//! The guest directory can also come from `BRIGHTON_GUEST_DIR`, and
 //! `BRIGHTON_BOOT_SECS` overrides the default run time.
 
 use std::ffi::{c_char, c_void, CStr};
@@ -156,7 +156,11 @@ fn main() {
     let guest = args
         .next()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\dev\brighton-data\guests\10B500"));
+        .or_else(|| std::env::var_os("BRIGHTON_GUEST_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| {
+            eprintln!("usage: boot_guest [seconds] <guest-dir> (or set BRIGHTON_GUEST_DIR)");
+            std::process::exit(2);
+        });
     let kernel_path = guest.join("kernel.macho");
     let tree_path = guest.join("tree.bin");
     let disk_path = guest.join("disk.hfs");
