@@ -205,6 +205,14 @@ enum IPAInstaller {
                                             owner: mobile, group: mobile, template: "/private/etc/fstab")
             }
         }
+        // drop stale LaunchServices databases so iOS 6 picks up newly installed user apps on the next boot
+        let caches = "/private/var/mobile/Library/Caches"
+        if builder.contains(caches) {
+            for entry in try builder.children(of: caches)
+                where entry.name.hasPrefix("com.apple.LaunchServices-") && entry.name.hasSuffix(".csstore") {
+                try builder.remove(caches + "/" + entry.name)
+            }
+        }
         return archives.map { InstalledApp(name: $0.appName, bundleIdentifier: $0.bundleIdentifier, payloadBytes: $0.payloadBytes) }
     }
 
