@@ -807,7 +807,7 @@ void main() {
     messenger.setMockMethodCallHandler(commands, (call) async {
       calls.add(call.method);
       return call.method == 'about'
-          ? {'name': 'v2.0.0-stable', 'build': 2}
+          ? {'name': 'v2.1.0-stable', 'build': 3}
           : null;
     });
 
@@ -818,8 +818,8 @@ void main() {
     expect(find.text('Логи'), findsOneWidget);
     await tester.tap(find.text('О приложении'));
     await tester.pumpAndSettle();
-    expect(find.text('v2.0.0-stable'), findsOneWidget);
-    expect(find.text('v2.0.0-stable (2)'), findsNothing);
+    expect(find.text('v2.1.0-stable'), findsOneWidget);
+    expect(find.text('v2.1.0-stable (3)'), findsNothing);
     final telegram = find.text('t.me/sqmrakdev');
     await tester.scrollUntilVisible(telegram, 220);
     expect(find.text('sqmrak'), findsOneWidget);
