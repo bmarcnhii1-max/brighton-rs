@@ -6,12 +6,12 @@ the app version comes from `app/flutter/pubspec.yaml`.
 
 | host | artifact in `build/dist/` |
 | --- | --- |
-| android | `Brighton-v2.0.0-stable.apk` |
-| linux | `Brighton-v2.0.0-stable-linux-arm64.tar.gz` |
-| linux | `Brighton-v2.0.0-stable-linux-x64.tar.gz` |
-| macos | `Brighton-v2.0.0-stable-macos-arm64.dmg` |
-| macos | `Brighton-v2.0.0-stable-macos-x64.dmg` |
-| windows | `Brighton-v2.0.0-stable-windows-x64.zip` |
+| android | `Brighton-v2.1.0-stable.apk` |
+| linux | `Brighton-v2.1.0-stable-linux-arm64.tar.gz` |
+| linux | `Brighton-v2.1.0-stable-linux-x64.tar.gz` |
+| macos | `Brighton-v2.1.0-stable-macos-arm64.dmg` |
+| macos | `Brighton-v2.1.0-stable-macos-x64.dmg` |
+| windows | `Brighton-v2.1.0-stable-windows-x64.zip` |
 
 keep artifacts for different architectures in separate directories. desktop
 guest preparation needs python 3.11 or later on the destination machine,
