@@ -25,19 +25,17 @@ class WindowsRuntimeTests(unittest.TestCase):
 
     def test_only_runtime_imports_followed(self):
         imports = {
-            "BrightonIOSPrep.exe": ["WINMM.dll", "swiftCore.dll", "bcrypt.dll", "VCRUNTIME140.dll"],
-            "swiftCore.dll": ["Foundation.dll", "ADVAPI32.dll", "api-ms-win-core-file.dll"],
-            "Foundation.dll": ["SWIFTCORE.dll", "_FoundationICU.dll", "ext-ms-win-test.dll"],
-            "_FoundationICU.dll": ["CRYPT32.dll", "combase.dll"],
+            "BrightonIOSPrep.exe": ["WINMM.dll", "brighton_core.dll", "bcrypt.dll", "VCRUNTIME140.dll"],
+            "brighton_core.dll": ["zlib1.dll", "ADVAPI32.dll", "api-ms-win-core-file.dll"],
+            "zlib1.dll": ["CRYPT32.dll", "combase.dll"],
         }
         for names in imports.values():
             for name in names:
-                if name != "SWIFTCORE.dll":
-                    (self.sdk / name).touch()
+                (self.sdk / name).touch()
         (self.sdk / "VCRUNTIME140.dll").unlink()
         (self.system / "VCRUNTIME140.dll").touch()
-        (self.system / "swiftCore.dll").write_bytes(b"system")
-        (self.sdk / "swiftCore.dll").write_bytes(b"sdk")
+        (self.system / "brighton_core.dll").write_bytes(b"system")
+        (self.sdk / "brighton_core.dll").write_bytes(b"sdk")
 
         def dumpbin(args, text):
             return "".join(f"    {name}\n" for name in imports[args[-1].name])
@@ -45,12 +43,12 @@ class WindowsRuntimeTests(unittest.TestCase):
         with patch("windows.subprocess.check_output", side_effect=dumpbin):
             windows_libraries([self.dest / "BrightonIOSPrep.exe"], [self.system, self.sdk], self.dest)
         self.assertEqual({p.name for p in self.dest.iterdir()},
-                         {"swiftCore.dll", "Foundation.dll", "_FoundationICU.dll"})
-        self.assertEqual((self.dest / "swiftCore.dll").read_bytes(), b"sdk")
+                         {"brighton_core.dll", "zlib1.dll"})
+        self.assertEqual((self.dest / "brighton_core.dll").read_bytes(), b"sdk")
 
-    def test_missing_swift_dependency(self):
-        with patch("windows.subprocess.check_output", return_value="    dispatch.dll\n"):
-            with self.assertRaisesRegex(ValueError, "dispatch.dll"):
+    def test_missing_runtime_dependency(self):
+        with patch("windows.subprocess.check_output", return_value="    brighton_core.dll\n"):
+            with self.assertRaisesRegex(ValueError, "brighton_core.dll"):
                 windows_libraries([self.dest / "test.exe"], [self.sdk], self.dest)
 
     def test_stale_output_and_packaged_system_dll(self):
