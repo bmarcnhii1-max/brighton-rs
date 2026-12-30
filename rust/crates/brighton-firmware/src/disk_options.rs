@@ -23,6 +23,8 @@ pub const INTERFACE_ARTWORK: u32 = 16;
 pub const STATUS_BAR_NAME: u32 = 32;
 /// What an unmarked disk is assumed to want.
 pub const ALL: u32 = 63;
+/// Default sparse disk capacity when a caller does not specify one.
+pub const DEFAULT_BYTES: u64 = 4 << 30;
 // Old bit 64 removed fonts and input languages, bit 128 marked the opt-in
 // host GL driver. Disks and callers of earlier builds still carry them, so
 // they are accepted and dropped.
@@ -270,5 +272,19 @@ impl BrightonDiskResize {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_disk_capacity_is_valid() {
+        assert_eq!(DEFAULT_BYTES, 4 << 30);
+        let options = BrightonDiskOptions::new(DEFAULT_BYTES, ALL, String::new(), None)
+            .expect("default capacity is valid");
+        assert_eq!(options.bytes, 4 << 30);
+        assert!(DEFAULT_BYTES <= MAXIMUM_DISK_BYTES);
     }
 }

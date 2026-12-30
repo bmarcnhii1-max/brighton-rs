@@ -100,7 +100,7 @@ impl GuestServices {
             if self.ios5() {
                 let capacity = options
                     .map(|options| options.bytes)
-                    .unwrap_or_else(|| builder.volume_bytes());
+                    .unwrap_or(disk_options::DEFAULT_BYTES);
                 RootFilesystemRecipe::make_room_for_cydia_ios5(builder, capacity)?;
             }
             cydia_bootstrap::install(

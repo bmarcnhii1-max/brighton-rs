@@ -150,14 +150,15 @@ pub fn prepare(
         .map(|options| options.flags)
         .unwrap_or_else(|| services.supported_options());
     services.validate(flags)?;
-    if let Some(options) = options {
-        if options.bytes > services.maximum_disk_bytes() {
-            return Err(HFSPlusError::unsupported(format!(
-                "guest firmware supports disks up to {} GiB",
-                services.maximum_disk_bytes() >> 30
-            ))
-            .into());
-        }
+    let disk_bytes = options
+        .map(|options| options.bytes)
+        .unwrap_or(disk_options::DEFAULT_BYTES);
+    if disk_bytes > services.maximum_disk_bytes() {
+        return Err(HFSPlusError::unsupported(format!(
+            "guest firmware supports disks up to {} GiB",
+            services.maximum_disk_bytes() >> 30
+        ))
+        .into());
     }
     if output.exists() {
         return Err(PrepareError::OutputExists(output.to_path_buf()));
@@ -355,7 +356,7 @@ pub fn prepare(
     builder.write(
         &disk_url,
         RootFilesystemRecipe::FREE_SPACE,
-        options.map(|options| options.bytes),
+        Some(disk_bytes),
         |_| {},
     )?;
     let mut verified = RootFilesystemBuilder::new(HFSPlusVolume::open(Box::new(
