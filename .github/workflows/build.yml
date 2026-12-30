@@ -30,7 +30,7 @@ jobs:
             {"host": "linux", "arch": "x64", "key": "linux-x64", "runner": "ubuntu-24.04", "extension": "tar.gz"},
             {"host": "linux", "arch": "arm64", "key": "linux-arm64", "runner": "ubuntu-24.04-arm", "extension": "tar.gz"},
             {"host": "windows", "arch": "x64", "key": "windows-x64", "runner": "windows-2022", "extension": "zip"},
-            {"host": "macos", "arch": "arm64", "key": "macos-arm64", "runner": "macos-14", "extension": "dmg"},
+            {"host": "macos", "arch": "arm64", "key": "macos-arm64", "runner": "macos-15", "extension": "dmg"},
             {"host": "macos", "arch": "x64", "key": "macos-x64", "runner": "macos-15-intel", "extension": "dmg"},
             {"host": "android", "arch": "arm64", "key": "android-arm64", "runner": "ubuntu-24.04", "extension": "apk"},
           ]
