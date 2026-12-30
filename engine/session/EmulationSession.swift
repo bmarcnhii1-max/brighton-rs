@@ -665,8 +665,19 @@ final class EmulationSession {
                 continue
             }
             if let shutdown = entries.shutdown, cpu.hitBreakpoint == shutdown {
-                recordDiagnostic(String(format: "ios boot(): paniced=%u howto=%08x", cpu.registers[0], cpu.registers[1]))
-                finalState = cpu.registers[1] & Self.haltFlag != 0 ? .shutDown : .restarting
+                let r0 = cpu.registers[0], r1 = cpu.registers[1], r2 = cpu.registers[2]
+                let command = r2 >= device.kernelVirtualBase ? readCString(atKernelVirtual: r2) : ""
+                let detail = command.isEmpty ? "" : " command=\(command)"
+                recordDiagnostic(String(format: "ios boot(): paniced=%u howto=%08x r2=%08x lr=%08x sp=%08x",
+                    r0, r1, r2, cpu.registers.lr, cpu.registers.sp) + detail)
+                let messages = newKernelMessages()
+                if !messages.isEmpty {
+                    let tail = String(messages.suffix(512))
+                        .replacingOccurrences(of: "\r", with: "")
+                        .replacingOccurrences(of: "\n", with: " | ")
+                    recordDiagnostic("ios boot() msgbuf: " + tail)
+                }
+                finalState = r1 & Self.haltFlag != 0 ? .shutDown : .restarting
                 break
             }
             if let hit = cpu.hitBreakpoint, let register = entries.panic[hit] {
