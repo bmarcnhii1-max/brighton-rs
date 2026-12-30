@@ -6,6 +6,10 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'comma-separated matrix keys to build (empty = all): linux-x64, linux-arm64, windows-x64, macos-arm64, macos-x64, android-arm64'
+        default: ''
 
 permissions:
   contents: read
@@ -13,32 +17,39 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.host }} ${{ matrix.arch }}
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == '' || contains(inputs.platforms, matrix.key)
     strategy:
       fail-fast: false
       matrix:
         include:
           - host: linux
             arch: x64
+            key: linux-x64
             runner: ubuntu-24.04
             extension: tar.gz
           - host: linux
             arch: arm64
+            key: linux-arm64
             runner: ubuntu-24.04-arm
             extension: tar.gz
           - host: windows
             arch: x64
+            key: windows-x64
             runner: windows-2022
             extension: zip
           - host: macos
             arch: arm64
+            key: macos-arm64
             runner: macos-15
             extension: dmg
           - host: macos
             arch: x64
+            key: macos-x64
             runner: macos-15-intel
             extension: dmg
           - host: android
             arch: arm64
+            key: android-arm64
             runner: ubuntu-24.04
             extension: apk
     runs-on: ${{ matrix.runner }}
