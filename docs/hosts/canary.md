@@ -15,7 +15,7 @@ the app version comes from `app/flutter/pubspec.yaml`.
 
 keep artifacts for different architectures in separate directories. desktop
 guest preparation needs python 3.11 or later on the destination machine,
-using `py -3` on windows. see the [standalone console guide](flutter.md) for
+using `py -3`, `python` or `python3` on windows. see the [standalone console guide](flutter.md) for
 firmware preparation and first launch.
 
 ## github actions
