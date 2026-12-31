@@ -650,6 +650,59 @@ mod platform {
         Err(saved_errno)
     }
 
+    /// Cleans data and invalidates instruction caches for both aliases. The
+    /// Android linker does not export `__clear_cache`, so issue the aarch64
+    /// cache maintenance instructions directly (same as `brighton_jit.c`).
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn clear_cache(executable: *mut u8, writable: *mut u8, length: usize) {
+        use std::sync::atomic::AtomicU64;
+        static CACHED_CTR: AtomicU64 = AtomicU64::new(0);
+        let mut ctr = CACHED_CTR.load(Ordering::Relaxed);
+        if ctr == 0 {
+            // SAFETY: CTR_EL0 is readable from EL0 on Linux/Android aarch64.
+            unsafe {
+                core::arch::asm!("mrs {ctr}, ctr_el0", ctr = out(reg) ctr, options(nomem, nostack));
+            }
+            CACHED_CTR.store(ctr, Ordering::Relaxed);
+        }
+        let data_line = 4usize << ((ctr >> 16) & 0xF) as usize;
+        let code_line = 4usize << (ctr & 0xF) as usize;
+        if ctr & (1 << 28) == 0 {
+            let end = writable as usize + length;
+            let mut line = writable as usize & !(data_line - 1);
+            while line < end {
+                // SAFETY: dc cvau cleans the data cache line at `line`.
+                unsafe {
+                    core::arch::asm!("dc cvau, {line}", line = in(reg) line, options(nostack));
+                }
+                line += data_line;
+            }
+        }
+        // SAFETY: barriers order the cache maintenance operations.
+        unsafe {
+            core::arch::asm!("dsb ish", options(nostack));
+        }
+        if ctr & (1 << 29) == 0 {
+            let end = executable as usize + length;
+            let mut line = executable as usize & !(code_line - 1);
+            while line < end {
+                // SAFETY: ic ivau invalidates the instruction cache line at `line`.
+                unsafe {
+                    core::arch::asm!("ic ivau, {line}", line = in(reg) line, options(nostack));
+                }
+                line += code_line;
+            }
+            // SAFETY: barrier before the instruction sync.
+            unsafe {
+                core::arch::asm!("dsb ish", options(nostack));
+            }
+        }
+        // SAFETY: isb flushes the pipeline after cache invalidation.
+        unsafe {
+            core::arch::asm!("isb", options(nostack));
+        }
+    }
+
     pub(super) unsafe fn invalidate(
         executable: *mut u8,
         writable: *mut u8,
@@ -658,7 +711,12 @@ mod platform {
         if length == 0 {
             return;
         }
-        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: both ranges belong to the caller's mapped region.
+            unsafe { clear_cache(executable, writable, length) };
+        }
+        #[cfg(target_arch = "arm")]
         {
             extern "C" {
                 fn __clear_cache(start: *mut c_char, end: *mut c_char);
