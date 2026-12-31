@@ -807,7 +807,7 @@ void main() {
     messenger.setMockMethodCallHandler(commands, (call) async {
       calls.add(call.method);
       return call.method == 'about'
-          ? {'name': 'v2.1.0-stable', 'build': 3}
+          ? {'name': 'v2.2.0-stable', 'build': 4}
           : null;
     });
 
@@ -818,8 +818,8 @@ void main() {
     expect(find.text('Логи'), findsOneWidget);
     await tester.tap(find.text('О приложении'));
     await tester.pumpAndSettle();
-    expect(find.text('v2.1.0-stable'), findsOneWidget);
-    expect(find.text('v2.1.0-stable (3)'), findsNothing);
+    expect(find.text('v2.2.0-stable'), findsOneWidget);
+    expect(find.text('v2.2.0-stable (4)'), findsNothing);
     final telegram = find.text('t.me/sqmrakdev');
     await tester.scrollUntilVisible(telegram, 220);
     expect(find.text('sqmrak'), findsOneWidget);
@@ -902,6 +902,8 @@ void main() {
       await tester.tap(find.text('Дополнения и патчи'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.widgetWithText(SwitchListTile, 'Melder'), findsOneWidget);
+      expect(find.text('Cydia'), findsNothing);
       final listsOption = find.widgetWithText(SwitchListTile, 'Списки iOS');
       await tester.ensureVisible(listsOption);
       expect(tester.widget<SwitchListTile>(listsOption).value, isTrue);

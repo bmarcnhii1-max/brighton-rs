@@ -72,21 +72,9 @@ fn main() {
                  building brighton-host-gl without the native EGL bridge \
                  (see docs/hosts/build.md)"
             );
+            println!("cargo:rustc-check-cfg=cfg(brighton_no_native_gl)");
             println!("cargo:rustc-cfg=brighton_no_native_gl");
-            if is_windows {
-                let path = obj_dir.join("brighton_host_gl_native.lib");
-                let mut command = Command::new("llvm-lib");
-                command.arg(format!("/out:{}", path.display()));
-                run(&mut command, "llvm-lib");
-            } else {
-                let path = obj_dir.join("libbrighton_host_gl_native.a");
-                let ar = ar_program();
-                let mut command = Command::new(&ar);
-                command.arg("rcs").arg(&path);
-                run(&mut command, &ar);
-            }
-            println!("cargo:rustc-link-search=native={}", obj_dir.display());
-            println!("cargo:rustc-link-lib=static=brighton_host_gl_native");
+            let _ = obj_dir;
             return;
         }
     };

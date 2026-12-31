@@ -17,6 +17,7 @@ import 'desktop_swipe.dart';
 import 'journal.dart';
 import 'localization.dart';
 import 'motion.dart';
+import 'profiles.dart';
 import 'settings.dart';
 
 class DesktopConsole extends StatefulWidget {
@@ -97,6 +98,7 @@ class _DesktopConsoleState extends State<DesktopConsole> {
   final _decodeClock = Stopwatch();
   var _logsOpen = false;
   var _stopping = false;
+  final _resizing = ValueNotifier(false);
   var _run = 0;
   int? _pointer;
   late final _swipe = DesktopSwipe(_sendSwipe);
@@ -218,7 +220,46 @@ class _DesktopConsoleState extends State<DesktopConsole> {
       _guest.text.trim().isEmpty &&
       _session == null &&
       _starting == null &&
-      !_stopping;
+      !_stopping &&
+      !_resizing.value;
+
+  bool get _canResizeDisk =>
+      _session == null &&
+      _starting == null &&
+      !_stopping &&
+      !_resizing.value &&
+      !_installing;
+
+  String? _selectedDiskPath() {
+    final custom = _guest.text.trim();
+    final directory = custom.isEmpty
+        ? managedDesktopGuestPath(_selected, _dataDirectory)
+        : custom;
+    if (directory == null || directory.isEmpty) return null;
+    final path = '$directory/disk.hfs';
+    return File(path).existsSync() ? path : null;
+  }
+
+  String _diskSizeSubtitle(BuildContext context, int preferredGiB) {
+    final path = _selectedDiskPath();
+    if (path == null) return context.strings.gibibytes(preferredGiB);
+    try {
+      return brightonDiskSize(context, File(path).lengthSync());
+    } on FileSystemException {
+      return context.strings.gibibytes(preferredGiB);
+    }
+  }
+
+  int? _currentDiskGiB() {
+    final path = _selectedDiskPath();
+    if (path == null) return null;
+    try {
+      final bytes = File(path).lengthSync();
+      return bytes % (1 << 30) == 0 ? bytes ~/ (1 << 30) : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
 
   void _selectGuest(DesktopGuest profile) {
     final current = _preferences.value;
@@ -248,6 +289,55 @@ class _DesktopConsoleState extends State<DesktopConsole> {
 
   Future<void> _showDiskSizes() async {
     FocusManager.instance.primaryFocus?.unfocus();
+    final diskPath = _selectedDiskPath();
+    if (diskPath != null) {
+      if (!_canResizeDisk) return;
+      final currentGiB = _currentDiskGiB();
+      final selected = await showBrightonDialog<int>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text(context.strings.diskSize),
+          children: [
+            for (final size in desktopDiskCapacities)
+              ListTile(
+                selected: size == currentGiB,
+                leading: Icon(
+                  size == currentGiB
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                ),
+                title: Text(context.strings.gibibytes(size)),
+                onTap: () => Navigator.pop(context, size),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || !_canResizeDisk || selected == null || selected == currentGiB) {
+        return;
+      }
+      final confirmed = await showBrightonDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: Text(context.strings.resizeDisk),
+          content: Text(context.strings.newDiskSize(selected)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(context.strings.confirm),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || !_canResizeDisk || confirmed != true ||
+          diskPath != _selectedDiskPath()) return;
+      await _resizeDisk(diskPath, selected);
+      return;
+    }
     if (!_canSelectGuest) return;
     final selected = await showBrightonDialog<int>(
       context: context,
@@ -273,6 +363,41 @@ class _DesktopConsoleState extends State<DesktopConsole> {
         selected != null &&
         selected != _diskGiB) {
       _selectDiskSize(selected);
+    }
+  }
+
+  Future<void> _resizeDisk(String diskPath, int gib) async {
+    final runtime = _runtime.text.trim();
+    final tool = File('$runtime/BrightonDiskTool$desktopExecutableSuffix').absolute;
+    if (runtime.isEmpty || !tool.existsSync()) {
+      _notify(context.strings.operationError);
+      return;
+    }
+    setState(() => _resizing.value = true);
+    try {
+      final result = await Process.run(
+        tool.path,
+        ['resize', File(diskPath).absolute.path, '$gib'],
+        workingDirectory: runtime,
+      );
+      _log('${result.stdout}${result.stderr}');
+      if (!mounted) return;
+      if (result.exitCode == 0) {
+        _selectDiskSize(gib);
+        _notify(context.strings.newDiskSize(gib));
+      } else {
+        _notify(context.strings.operationError);
+      }
+    } catch (error) {
+      _log('$error\n');
+      if (mounted) _notify(context.strings.operationError);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _resizing.value = false;
+          _diskReady = _checkDisk();
+        });
+      }
     }
   }
 
@@ -357,14 +482,26 @@ class _DesktopConsoleState extends State<DesktopConsole> {
                           ),
                         ),
                         ListenableBuilder(
-                          listenable: _guest,
-                          builder: (context, _) => ListTile(
-                            leading: const Icon(Icons.storage_outlined),
-                            title: Text(strings.diskSize),
-                            subtitle: Text(strings.gibibytes(value.diskGiB)),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: _canSelectGuest ? _showDiskSizes : null,
-                          ),
+                          listenable: Listenable.merge([_guest, _resizing]),
+                          builder: (context, _) {
+                            final hasDisk = _selectedDiskPath() != null;
+                            final enabled = hasDisk ? _canResizeDisk : _canSelectGuest;
+                            return ListTile(
+                              leading: const Icon(Icons.storage_outlined),
+                              title: Text(
+                                hasDisk
+                                    ? strings.currentDiskSize
+                                    : strings.diskSize,
+                              ),
+                              subtitle: Text(
+                                _resizing.value
+                                    ? strings.busy
+                                    : _diskSizeSubtitle(context, value.diskGiB),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: enabled ? _showDiskSizes : null,
+                            );
+                          },
                         ),
                         Padding(
                           padding: const EdgeInsets.all(16),
@@ -526,7 +663,7 @@ class _DesktopConsoleState extends State<DesktopConsole> {
   void _begin() {
     final guest = _guest.text.trim();
     final runtime = _runtime.text.trim();
-    if (runtime.isEmpty || _starting != null || _session != null) return;
+    if (runtime.isEmpty || _starting != null || _session != null || _resizing.value) return;
     setState(() {
       _logs.value = '';
       _performance.value = const [];
@@ -736,6 +873,10 @@ class _DesktopConsoleState extends State<DesktopConsole> {
   /// a running one is stopped for it and started again
   Future<void> _dropped(MethodCall call) async {
     if (call.method != 'drop' || !mounted || _installing) return;
+    if (_resizing.value) {
+      _notify(context.strings.busy);
+      return;
+    }
     final ipas = [
       for (final path in (call.arguments as List).cast<String>())
         if (path.toLowerCase().endsWith('.ipa')) path,
@@ -1007,6 +1148,7 @@ class _DesktopConsoleState extends State<DesktopConsole> {
     _display.dispose();
     _logs.dispose();
     _sshPort.dispose();
+    _resizing.dispose();
     _screenFocus.dispose();
     _panelScroll.dispose();
     _performance.dispose();
@@ -1149,7 +1291,7 @@ class _DesktopConsoleState extends State<DesktopConsole> {
 
   Widget _panel(BrightonStrings strings, {required bool horizontal}) {
     final running = _session != null;
-    final busy = _starting != null || _stopping;
+    final busy = _starting != null || _stopping || _resizing.value;
     final port = _sshPort.value;
     final custom = _guest.text.trim().isNotEmpty;
     final profile = _activeGuest ?? (custom ? null : _selected);

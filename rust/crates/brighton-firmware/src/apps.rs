@@ -10,7 +10,7 @@ use crate::rootfs::RootFilesystemBuilder;
 pub const ROOT: &str = "/Applications";
 /// Where installd keeps user apps, each in a container of its own.
 pub const USER_APPLICATIONS: &str = "/private/var/mobile/Applications";
-const PROTECTED_IDENTIFIERS: [&str; 1] = ["com.saurik.Cydia"];
+const PROTECTED_IDENTIFIERS: [&str; 2] = ["com.saurik.Cydia", "com.koutsie.melder"];
 const ICON_LIMIT: usize = 512 << 10;
 const INFO_LIMIT: usize = 4 << 20;
 

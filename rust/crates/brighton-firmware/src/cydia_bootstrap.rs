@@ -508,7 +508,12 @@ pub fn repair_if_needed(
         // Imported disks without brighton_netd have no link for the forward to reach.
         let wants_ssh =
             (ios5 || flags & disk_options::NETWORK != 0) && builder.contains("/usr/libexec/brighton_netd");
-        let application = builder.resolved_path("/Applications/Cydia.app/Cydia")?;
+        let melder = builder.resolved_path("/Applications/Melder.app/Melder")?;
+        let application = if builder.contains(&melder) {
+            melder
+        } else {
+            builder.resolved_path("/Applications/Cydia.app/Cydia")?
+        };
         let cydia = builder.contains(&application);
         let stashing_changed =
             cydia && firmware == Firmware::Ios3 && prevent_ios3_package_stashing(&mut builder)?;

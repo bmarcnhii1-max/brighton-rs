@@ -400,6 +400,7 @@ static void feed(const uint8_t *bytes, size_t count) {
     static char fileName[256], filePath[512];
     static size_t nameLength, nameHave, sizeHave;
     static uint32_t fileSize, fileHave;
+    static int fileError;
     static FILE *file;
     for (size_t index = 0; index < count; index++) {
         uint8_t byte = bytes[index];
@@ -407,7 +408,8 @@ static void feed(const uint8_t *bytes, size_t count) {
             size_t take = count - index;
             if (take > fileSize - fileHave) take = fileSize - fileHave;
             if (file && fwrite(bytes + index, 1, take, file) != take) {
-                note("writing %s failed after %u bytes: %s", filePath, fileHave, strerror(errno));
+                fileError = errno;
+                note("writing %s failed after %u bytes: %s", filePath, fileHave, strerror(fileError));
                 fclose(file);
                 file = NULL;
             }
@@ -416,12 +418,17 @@ static void feed(const uint8_t *bytes, size_t count) {
             if (fileHave == fileSize) {
                 fileStage = 0;
                 int closed = file ? fclose(file) : -1;
-                if (file && closed) note("closing %s failed: %s", filePath, strerror(errno));
+                if (file && closed) {
+                    fileError = errno;
+                    note("closing %s failed: %s", filePath, strerror(fileError));
+                }
                 if (file && closed == 0) { file = NULL; install(filePath, fileName); }
                 else {
-                    char message[600];
-                    snprintf(message, sizeof message, "could not save the file in the ios (%s)", filePath);
+                    char message[768];
+                    snprintf(message, sizeof message, "could not save the file in the ios (%s): %s", filePath,
+                             fileError ? strerror(fileError) : "unknown error");
                     file = NULL;
+                    fileError = 0;
                     unlink(filePath);
                     reply(1, message);
                 }
@@ -443,7 +450,8 @@ static void feed(const uint8_t *bytes, size_t count) {
             if (++sizeHave == 4) {
                 snprintf(filePath, sizeof filePath, INBOX "/brighton-%ld-%s", (long)time(NULL), fileName[0] ? fileName : "app.ipa");
                 file = fopen(filePath, "wb");
-                note("receiving %s, %u bytes, as uid %d: %s", filePath, fileSize, (int)getuid(), file ? "open" : strerror(errno));
+                fileError = file ? 0 : errno;
+                note("receiving %s, %u bytes, as uid %d: %s", filePath, fileSize, (int)getuid(), file ? "open" : strerror(fileError));
                 fileHave = 0;
                 fileStage = 4;
                 if (fileSize == 0) { fileStage = 0; if (file) fclose(file); file = NULL; unlink(filePath); reply(1, "empty file"); }

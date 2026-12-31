@@ -71,7 +71,10 @@ def safe_path(name):
 
 def download_package(package):
     name = package['filename']
-    if not package['url'].startswith('https://apt.saurik.com/'):
+    if package.get('package') == 'com.koutsie.melder':
+        if package['url'] != 'https://repo.k0.tel/debs/' + name:
+            raise ValueError('unexpected Melder package origin')
+    elif not package['url'].startswith('https://apt.saurik.com/'):
         raise ValueError('unexpected package origin')
     transient = (ConnectionResetError, TimeoutError, http.client.IncompleteRead)
     for attempt in range(3):

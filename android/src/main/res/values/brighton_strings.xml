@@ -17,8 +17,8 @@
     <string name="brighton_resizing_disk">Resizing disk…</string>
     <string name="brighton_install_requires_running">Start the device before installing apps or packages into a running session</string>
     <string name="brighton_installing_running">Installing into running iOS…</string>
-    <string name="brighton_preparing_cydia">Preparing Cydia…</string>
-    <string name="brighton_cydia_on_start">Cydia will be installed the next time iOS starts</string>
+    <string name="brighton_preparing_cydia">Preparing Melder…</string>
+    <string name="brighton_cydia_on_start">Melder will be installed the next time iOS starts</string>
     <string name="brighton_updating_wifi">Updating the iPad Wi-Fi driver…</string>
     <string name="brighton_all_files_required">Select all three device files</string>
     <string name="brighton_device_started">Device started</string>

@@ -21,6 +21,15 @@ class PackageDownloadTests(unittest.TestCase):
         'sha256': hashlib.sha256(data).hexdigest(),
     }
 
+    def test_melder_origin_is_limited_to_the_pinned_package(self):
+        package = dict(self.package, package='com.koutsie.melder', url='https://repo.k0.tel/debs/sample.deb')
+        with patch.object(stage_cydia.urllib.request, 'urlopen', return_value=io.BytesIO(self.data)) as request:
+            self.assertEqual(stage_cydia.download_package(package), self.data)
+            for changed in [dict(package, package='dpkg'), dict(package, url=package['url'] + '.other')]:
+                with self.assertRaisesRegex(ValueError, 'origin'):
+                    stage_cydia.download_package(changed)
+            request.assert_called_once()
+
     def test_reset_during_connect_and_read(self):
         body = io.BytesIO()
         with patch.object(body, 'read', side_effect=ConnectionResetError):

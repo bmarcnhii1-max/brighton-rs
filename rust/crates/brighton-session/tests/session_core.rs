@@ -182,6 +182,10 @@ fn session_lifecycle_runs_synthetic_kernel_and_shuts_down() {
     let snapshot = session.snapshot();
     assert_eq!(snapshot.state, State::ShutDown);
     assert_eq!(snapshot.retired_instructions, 2);
+    let diagnostics = session.new_diagnostics();
+    for field in ["ios boot()", "howto=00000008", "r2=", "lr=", "sp="] {
+        assert!(diagnostics.contains(field), "{diagnostics}");
+    }
     assert!(session.stop().storage_flushed);
     assert_eq!(session.stop().state, State::ShutDown);
     // A started session cannot restart after it has ended.

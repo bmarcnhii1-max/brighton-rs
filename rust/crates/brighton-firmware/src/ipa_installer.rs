@@ -881,6 +881,7 @@ pub fn install(
             builder.add_symbolic_link(&path, target, MOBILE, MOBILE, TEMPLATE)?;
         }
     }
+    clear_launch_services_cache(builder)?;
     Ok(archives
         .into_iter()
         .map(|archive| InstalledApp {
@@ -889,4 +890,23 @@ pub fn install(
             payload_bytes: archive.payload_bytes,
         })
         .collect())
+}
+
+/// iOS 6 keeps newly installed user apps off the home screen while the old
+/// database exists, so remove the LaunchServices cache stores.
+fn clear_launch_services_cache(builder: &mut RootFilesystemBuilder) -> Result<(), InstallError> {
+    const CACHES: &str = "/private/var/mobile/Library/Caches";
+    if !builder.is_folder(CACHES) {
+        return Ok(());
+    }
+    let entries = builder.children(CACHES)?;
+    for (name, _) in entries {
+        if name.starts_with("com.apple.LaunchServices-") && name.ends_with(".csstore") {
+            let path = format!("{CACHES}/{name}");
+            if !builder.is_folder(&path) {
+                builder.remove(&path)?;
+            }
+        }
+    }
+    Ok(())
 }

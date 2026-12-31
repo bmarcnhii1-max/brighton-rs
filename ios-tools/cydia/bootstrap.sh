@@ -8,10 +8,15 @@ trap 'result=$?; echo "cydia bootstrap failed: ${result}"; exit "${result}"' ERR
 if [[ -f /var/lib/brighton/cydia-ready ]]; then
     exit 0
 fi
-# dpkg runs the original package scripts in the ios, including firmware backups
+# keep firmware.sh and apt support without installing the Cydia app
+mkdir -p /etc/dpkg/dpkg.cfg.d
+echo 'path-exclude=/Applications/Cydia.app/*' > /etc/dpkg/dpkg.cfg.d/brighton-melder
 /usr/bin/dpkg --unpack "${stage}"/packages/*.deb
 /usr/libexec/cydia/firmware.sh
-/usr/bin/dpkg --configure -a
+MELDER=1 /usr/bin/dpkg --configure -a
+test -x /Applications/Melder.app/Melder
+test -u /usr/libexec/melder/melderhelper
+test ! -e /Applications/Cydia.app/Cydia
 /usr/libexec/brighton_ctl refresh
 mkdir -p /var/lib/brighton
 touch /var/lib/brighton/cydia-ready

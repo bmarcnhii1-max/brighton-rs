@@ -195,7 +195,7 @@ static uint8_t *choose_icon(const char *bundle, CFDictionaryRef info, size_t *si
     return best;
 }
 
-static int protected_identifier(const char *identifier) { return strcmp(identifier, "com.saurik.Cydia") == 0; }
+static int protected_identifier(const char *identifier) { return strcmp(identifier, "com.saurik.Cydia") == 0 || strcmp(identifier, "com.koutsie.melder") == 0; }
 
 static CFDictionaryRef bundle_info(const char *folder) {
     char path[512];
@@ -300,9 +300,36 @@ static void remove_tree(const char *path) {
     } else unlink(path);
 }
 
-/* uicache handles both the ios 5 installation map and newer LaunchServices databases */
+/* on iOS 6 uicache alone leaves stale LaunchServices-*.csstore entries behind,
+   so SpringBoard ignores newly registered User apps even after a restart */
+static void clear_launch_services_cache(void) {
+    DIR *directory = opendir(CACHES);
+    if (!directory) {
+        if (errno == ENOENT) return;
+        die("cannot open " CACHES ": %s", strerror(errno));
+    }
+    const char prefix[] = "com.apple.LaunchServices-";
+    for (;;) {
+        errno = 0;
+        struct dirent *item = readdir(directory);
+        if (!item) {
+            if (errno) die("cannot read " CACHES ": %s", strerror(errno));
+            break;
+        }
+        if (strncmp(item->d_name, prefix, sizeof prefix - 1) != 0 ||
+            !has_suffix(item->d_name, ".csstore") || item->d_type == DT_DIR) continue;
+        char path[sizeof CACHES + sizeof item->d_name];
+        int length = snprintf(path, sizeof path, CACHES "/%s", item->d_name);
+        if (length < 0 || (size_t)length >= sizeof path) die("invalid LaunchServices cache path");
+        if (unlink(path) != 0 && errno != ENOENT) die("cannot remove %s: %s", path, strerror(errno));
+    }
+    if (closedir(directory) != 0) die("cannot close " CACHES ": %s", strerror(errno));
+}
+
+/* uicache handles the installation map; clearing LaunchServices forces SpringBoard to pick up changes */
 static void refresh(void) {
     if (access("/usr/bin/uicache", X_OK) != 0) die("application registration needs uikittools from Cydia");
+    clear_launch_services_cache();
     pid_t child = fork();
     if (child < 0) die("cannot start uicache: %s", strerror(errno));
     if (child == 0) {
@@ -417,6 +444,19 @@ static void give_to_mobile(const char *path) {
     closedir(directory);
 }
 
+static void bump_sequence(CFMutableDictionaryRef cache) {
+    int64_t sequence = 0;
+    CFNumberRef current = (CFNumberRef)CFDictionaryGetValue(cache, CFSTR("SequenceNumber"));
+    if (current && (CFGetTypeID(current) != CFNumberGetTypeID() ||
+                    !CFNumberGetValue(current, kCFNumberSInt64Type, &sequence) || sequence == INT64_MAX))
+        die("invalid installation cache sequence number");
+    sequence++;
+    CFNumberRef next = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &sequence);
+    if (!next) die("cannot allocate installation cache sequence number");
+    CFDictionarySetValue(cache, CFSTR("SequenceNumber"), next);
+    CFRelease(next);
+}
+
 /* what installd writes for a user app: the bundle's Info.plist and where the app and its data live */
 static int register_user_app(const char *identifier, const char *container, const char *bundle, CFDictionaryRef info) {
     CFMutableDictionaryRef cache = load_installation_cache();
@@ -439,6 +479,7 @@ static int register_user_app(const char *identifier, const char *container, cons
     CFDictionarySetValue(user, key, record);
     CFMutableDictionaryRef system = (CFMutableDictionaryRef)CFDictionaryGetValue(cache, CFSTR("System"));
     if (system && CFGetTypeID(system) == CFDictionaryGetTypeID()) CFDictionaryRemoveValue(system, key);
+    bump_sequence(cache);
     int result = save_installation_cache(cache);
     CFRelease(environment); CFRelease(key); CFRelease(temporary); CFRelease(path); CFRelease(home); CFRelease(record); CFRelease(cache);
     return result;
@@ -450,6 +491,7 @@ static int unregister_user_app(const char *identifier) {
     CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, identifier, kCFStringEncodingUTF8);
     CFMutableDictionaryRef user = (CFMutableDictionaryRef)CFDictionaryGetValue(cache, CFSTR("User"));
     if (user && CFGetTypeID(user) == CFDictionaryGetTypeID()) CFDictionaryRemoveValue(user, key);
+    bump_sequence(cache);
     int result = save_installation_cache(cache);
     CFRelease(key); CFRelease(cache);
     return result;

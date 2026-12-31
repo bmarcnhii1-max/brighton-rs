@@ -71,7 +71,7 @@
   "iosConnection": "Подключение к iOS",
   "terminalInput": "Ввод в терминал",
   "send": "Отправить",
-  "cydiaDescription": "Устанавливает Cydia для управления пакетами.",
+  "cydiaDescription": "Устанавливает Melder для управления пакетами.",
   "rootCertificates": "Корневые сертификаты",
   "rootCertificatesDescription": "Добавляет доверенные корни ISRG и DigiCert.",
   "internetAndTime": "Интернет и время",

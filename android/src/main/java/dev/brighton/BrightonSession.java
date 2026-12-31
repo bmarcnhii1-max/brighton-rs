@@ -552,7 +552,7 @@ public final class BrightonSession {
         diskEdit(context.getString(R.string.brighton_preparing_cydia), false, (disk, cache) -> {
             File stage = new File(cache, "cydia-stage");
             deleteTree(stage);
-            if (!stage.mkdir()) throw new IOException("Не удалось создать каталог Cydia");
+            if (!stage.mkdir()) throw new IOException("Не удалось создать каталог Melder");
             try {
                 extractCydiaStage(stage);
                 byte[] error = new byte[4096];
@@ -574,14 +574,14 @@ public final class BrightonSession {
                 if (!name.startsWith("cydia/")) { archive.closeEntry(); continue; }
                 String leaf = name.substring(6);
                 if (entry.isDirectory() || leaf.isEmpty() || leaf.indexOf('/') >= 0 || leaf.indexOf('\\') >= 0 || leaf.indexOf('\0') >= 0
-                    || leaf.equals(".") || leaf.equals("..") || ++count > 20000) throw new IOException("Неверный файл Cydia в приложении");
+                    || leaf.equals(".") || leaf.equals("..") || ++count > 20000) throw new IOException("Неверный файл Melder в приложении");
                 try (java.io.FileOutputStream output = new java.io.FileOutputStream(new File(stage, leaf))) {
                     byte[] chunk = new byte[65536];
                     long size = 0;
                     for (int read; (read = archive.read(chunk)) != -1;) {
                         size += read;
                         total += read;
-                        if (size > (32L << 20) || total > (128L << 20)) throw new IOException("Cydia в приложении слишком большая");
+                        if (size > (32L << 20) || total > (128L << 20)) throw new IOException("Слишком большой архив Melder");
                         output.write(chunk, 0, read);
                     }
                     output.getFD().sync();
@@ -590,7 +590,7 @@ public final class BrightonSession {
                 archive.closeEntry();
             }
         }
-        if (!manifest) throw new IOException("В приложении нет файлов Cydia");
+        if (!manifest) throw new IOException("В приложении нет файлов Melder");
     }
     private static void deleteTree(File folder) {
         File[] children = folder.listFiles();

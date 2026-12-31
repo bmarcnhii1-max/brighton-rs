@@ -12,8 +12,8 @@ import 'settings.dart';
 import 'terminal.dart';
 
 const _capacities = [1, 2, 4, 8, 16];
-List<(String, String, String)> _addons(BrightonStrings strings) => [
-  ('Cydia', strings.cydiaDescription, 'cydia'),
+List<(String, String, String?)> _addons(BrightonStrings strings) => [
+  ('Melder', strings.cydiaDescription, null),
   (strings.rootCertificates, strings.rootCertificatesDescription, 'security'),
   (strings.internetAndTime, strings.internetAndTimeDescription, 'language'),
   (strings.fastBoot, strings.fastBootDescription, 'schedule'),
@@ -858,13 +858,15 @@ class _PreparationAddonsState extends State<_PreparationAddons> {
             context.strings,
           ).indexed)
             SwitchListTile(
-              secondary: Image.asset(
-                'assets/preparation/$asset.png',
-                width: 24,
-                height: 24,
-                color: colors.primary,
-                excludeFromSemantics: true,
-              ),
+              secondary: asset == null
+                  ? Icon(Icons.inventory_2_outlined, color: colors.primary)
+                  : Image.asset(
+                      'assets/preparation/$asset.png',
+                      width: 24,
+                      height: 24,
+                      color: colors.primary,
+                      excludeFromSemantics: true,
+                    ),
               title: Text(title),
               subtitle: Text(description),
               value: _options & (1 << index) != 0,

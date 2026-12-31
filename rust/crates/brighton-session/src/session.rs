@@ -2455,11 +2455,39 @@ impl EmulationSession {
             return Ok(BreakAction::Continue);
         }
         if self.entries.shutdown == Some(address) {
-            let (r0, r1) = {
+            let (r0, r1, r2, lr, sp) = {
                 let cpu = self.cpu.borrow();
-                (cpu.registers[0], cpu.registers[1])
+                (
+                    cpu.registers[0],
+                    cpu.registers[1],
+                    cpu.registers[2],
+                    cpu.registers[14],
+                    cpu.registers[13],
+                )
             };
-            self.record_diagnostic(format!("ios boot(): paniced={r0} howto={r1:08x}"));
+            let command = if r2 >= self.device.kernel_virtual_base() {
+                self.read_c_string(r2)
+            } else {
+                String::new()
+            };
+            let detail = if command.is_empty() {
+                String::new()
+            } else {
+                format!(" command={command}")
+            };
+            self.record_diagnostic(format!(
+                "ios boot(): paniced={r0} howto={r1:08x} r2={r2:08x} lr={lr:08x} sp={sp:08x}{detail}"
+            ));
+            let messages = self.new_kernel_messages();
+            if !messages.is_empty() {
+                let tail: String = {
+                    let chars: Vec<char> = messages.chars().collect();
+                    let start = chars.len().saturating_sub(512);
+                    chars[start..].iter().collect()
+                };
+                let tail = tail.replace('\r', "").replace('\n', " | ");
+                self.record_diagnostic(format!("ios boot() msgbuf: {tail}"));
+            }
             return Err(if r1 & HALT_FLAG != 0 {
                 State::ShutDown
             } else {
@@ -2736,7 +2764,11 @@ impl EmulationSession {
         let Some((start, size, next)) = ring(self, offset) else {
             return String::new();
         };
-        let last = self.messages_read;
+        let last = if self.messages_read < size {
+            self.messages_read
+        } else {
+            0
+        };
         self.messages_read = next;
         if next == last {
             return String::new();
