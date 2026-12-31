@@ -17,8 +17,8 @@
     <string name="brighton_resizing_disk">Изменение размера диска…</string>
     <string name="brighton_install_requires_running">Устройство не запущено, установка без остановки недоступна</string>
     <string name="brighton_installing_running">Установка в запущенную iOS…</string>
-    <string name="brighton_preparing_cydia">Подготовка Cydia…</string>
-    <string name="brighton_cydia_on_start">Cydia будет установлена при следующем запуске iOS</string>
+    <string name="brighton_preparing_cydia">Подготовка Melder…</string>
+    <string name="brighton_cydia_on_start">Melder будет установлен при следующем запуске iOS</string>
     <string name="brighton_updating_wifi">Обновление драйвера Wi-Fi iPad…</string>
     <string name="brighton_all_files_required">Выберите все три файла устройства</string>
     <string name="brighton_device_started">Устройство запущено</string>

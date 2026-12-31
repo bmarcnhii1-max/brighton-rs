@@ -91,7 +91,7 @@
   "iosConnection": "iOS connection",
   "terminalInput": "Terminal input",
   "send": "Send",
-  "cydiaDescription": "Installs Cydia for package management.",
+  "cydiaDescription": "Installs Melder for package management.",
   "rootCertificates": "Root certificates",
   "rootCertificatesDescription": "Adds trusted ISRG and DigiCert roots.",
   "internetAndTime": "Internet and time",

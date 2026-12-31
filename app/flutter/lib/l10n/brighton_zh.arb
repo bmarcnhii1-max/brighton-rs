@@ -71,7 +71,7 @@
   "iosConnection": "iOS 连接",
   "terminalInput": "终端输入",
   "send": "发送",
-  "cydiaDescription": "安装 Cydia 以管理软件包。",
+  "cydiaDescription": "安装 Melder 以管理软件包。",
   "rootCertificates": "根证书",
   "rootCertificatesDescription": "添加受信任的 ISRG 和 DigiCert 根证书。",
   "internetAndTime": "网络和时间",

@@ -29,7 +29,7 @@ final class BrightonHotInstall {
         try {
             Result check = exec(ssh, "test -x " + CTL, null, QUICK_WAIT_MS);
             if (check.status != 0)
-                throw new IOException("В этом iOS нет brighton_ctl. Подготовьте диск с Cydia (iPod: и с сетью), чтобы ставить без остановки.");
+                throw new IOException("В этом iOS нет brighton_ctl. Подготовьте диск с Melder (iPod: и с сетью), чтобы ставить без остановки.");
             Result upload = exec(ssh, "mkdir -p " + INBOX + " && cat > " + path + ".part && mv " + path + ".part " + path, file, UPLOAD_WAIT_MS);
             if (upload.status != 0) throw new IOException("Не удалось передать файл в iOS: " + upload.text());
             Result run = exec(ssh, BrightonInstallNames.command(ipa, remote), null, INSTALL_WAIT_MS);

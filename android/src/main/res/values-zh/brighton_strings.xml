@@ -17,8 +17,8 @@
     <string name="brighton_resizing_disk">正在调整磁盘大小…</string>
     <string name="brighton_install_requires_running">请先启动设备，再安装应用或软件包</string>
     <string name="brighton_installing_running">正在向运行中的 iOS 安装…</string>
-    <string name="brighton_preparing_cydia">正在准备 Cydia…</string>
-    <string name="brighton_cydia_on_start">Cydia 将在下次启动 iOS 时安装</string>
+    <string name="brighton_preparing_cydia">正在准备 Melder…</string>
+    <string name="brighton_cydia_on_start">Melder 将在下次启动 iOS 时安装</string>
     <string name="brighton_updating_wifi">正在更新 iPad Wi-Fi 驱动程序…</string>
     <string name="brighton_all_files_required">请选择全部三个设备文件</string>
     <string name="brighton_device_started">设备已启动</string>
