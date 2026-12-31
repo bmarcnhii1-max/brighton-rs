@@ -923,8 +923,10 @@ final class EmulationSession {
 
     /// Kernel messages logged since the last call, read straight from the
     /// kernel's message buffer (`msgbuf`, found by its magic) in ios RAM.
-    /// Safe from any thread; call from one at a time
     func newKernelMessages() -> String {
+        // the boot hook and the host console share the ring cursor
+        lock.lock()
+        defer { lock.unlock() }
         guard let region = ram.fastPathRegion(for: IOSMemoryLayout.ramPhysicalBase) else { return "" }
         let raw = UnsafeRawBufferPointer(start: region.pointer, count: region.regionLength)
         func word(_ offset: Int) -> UInt32 { raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
@@ -948,7 +950,7 @@ final class EmulationSession {
             messageSearchOffset = offset + 20 >= raw.count ? 0 : offset
         }
         guard let offset = messageBufferOffset, let buffer = ring(at: offset) else { return "" }
-        let last = messagesRead
+        let last = messagesRead < buffer.size ? messagesRead : 0
         messagesRead = buffer.next
         guard buffer.next != last else { return "" }
         let bytes = buffer.next > last
