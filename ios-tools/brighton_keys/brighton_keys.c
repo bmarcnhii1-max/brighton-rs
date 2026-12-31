@@ -412,14 +412,16 @@ static void feed(const uint8_t *bytes, size_t count) {
                 note("writing %s failed after %u bytes: %s", filePath, fileHave, strerror(fileError));
                 fclose(file);
                 file = NULL;
-                unlink(filePath);
             }
             fileHave += (uint32_t)take;
             index += take - 1;
             if (fileHave == fileSize) {
                 fileStage = 0;
                 int closed = file ? fclose(file) : -1;
-                if (file && closed) { fileError = errno; note("closing %s failed: %s", filePath, strerror(fileError)); }
+                if (file && closed) {
+                    fileError = errno;
+                    note("closing %s failed: %s", filePath, strerror(fileError));
+                }
                 if (file && closed == 0) { file = NULL; install(filePath, fileName); }
                 else {
                     char message[768];

@@ -16,7 +16,7 @@ enum BrightonApps {
     static let root = "/Applications"
     /// where installd keeps user apps, each in a container of its own
     static let userApplications = "/private/var/mobile/Applications"
-    private static let protectedIdentifiers: Set<String> = ["com.saurik.Cydia"]
+    private static let protectedIdentifiers: Set<String> = ["com.saurik.Cydia", "com.koutsie.melder"]
     private static let iconLimit = 512 << 10
     private static let infoLimit = 4 << 20
 

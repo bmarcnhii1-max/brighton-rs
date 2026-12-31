@@ -195,7 +195,7 @@ static uint8_t *choose_icon(const char *bundle, CFDictionaryRef info, size_t *si
     return best;
 }
 
-static int protected_identifier(const char *identifier) { return strcmp(identifier, "com.saurik.Cydia") == 0; }
+static int protected_identifier(const char *identifier) { return strcmp(identifier, "com.saurik.Cydia") == 0 || strcmp(identifier, "com.koutsie.melder") == 0; }
 
 static CFDictionaryRef bundle_info(const char *folder) {
     char path[512];
@@ -304,14 +304,26 @@ static void remove_tree(const char *path) {
    so SpringBoard ignores newly registered User apps even after a restart */
 static void clear_launch_services_cache(void) {
     DIR *directory = opendir(CACHES);
-    if (!directory) return;
-    for (struct dirent *item; (item = readdir(directory));) {
-        if (strncmp(item->d_name, "com.apple.LaunchServices-", 25) != 0 ||
-            !has_suffix(item->d_name, ".csstore")) continue;
-        char path[768];
-        if (snprintf(path, sizeof path, CACHES "/%s", item->d_name) < (int)sizeof path) unlink(path);
+    if (!directory) {
+        if (errno == ENOENT) return;
+        die("cannot open " CACHES ": %s", strerror(errno));
     }
-    closedir(directory);
+    const char prefix[] = "com.apple.LaunchServices-";
+    for (;;) {
+        errno = 0;
+        struct dirent *item = readdir(directory);
+        if (!item) {
+            if (errno) die("cannot read " CACHES ": %s", strerror(errno));
+            break;
+        }
+        if (strncmp(item->d_name, prefix, sizeof prefix - 1) != 0 ||
+            !has_suffix(item->d_name, ".csstore") || item->d_type == DT_DIR) continue;
+        char path[sizeof CACHES + sizeof item->d_name];
+        int length = snprintf(path, sizeof path, CACHES "/%s", item->d_name);
+        if (length < 0 || (size_t)length >= sizeof path) die("invalid LaunchServices cache path");
+        if (unlink(path) != 0 && errno != ENOENT) die("cannot remove %s: %s", path, strerror(errno));
+    }
+    if (closedir(directory) != 0) die("cannot close " CACHES ": %s", strerror(errno));
 }
 
 /* uicache handles the installation map; clearing LaunchServices forces SpringBoard to pick up changes */
@@ -435,13 +447,14 @@ static void give_to_mobile(const char *path) {
 static void bump_sequence(CFMutableDictionaryRef cache) {
     int64_t sequence = 0;
     CFNumberRef current = (CFNumberRef)CFDictionaryGetValue(cache, CFSTR("SequenceNumber"));
-    if (current && CFGetTypeID(current) == CFNumberGetTypeID()) CFNumberGetValue(current, kCFNumberSInt64Type, &sequence);
-    sequence += 1;
+    if (current && (CFGetTypeID(current) != CFNumberGetTypeID() ||
+                    !CFNumberGetValue(current, kCFNumberSInt64Type, &sequence) || sequence == INT64_MAX))
+        die("invalid installation cache sequence number");
+    sequence++;
     CFNumberRef next = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &sequence);
-    if (next) {
-        CFDictionarySetValue(cache, CFSTR("SequenceNumber"), next);
-        CFRelease(next);
-    }
+    if (!next) die("cannot allocate installation cache sequence number");
+    CFDictionarySetValue(cache, CFSTR("SequenceNumber"), next);
+    CFRelease(next);
 }
 
 /* what installd writes for a user app: the bundle's Info.plist and where the app and its data live */
