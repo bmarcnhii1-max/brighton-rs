@@ -43,11 +43,12 @@ final class BrightonIOS5CydiaTests: XCTestCase {
         if after.contains("/private/var/log/brighton-trust.log") { print(String(decoding: try after.contents(of: "/private/var/log/brighton-trust.log"), as: UTF8.self)) }
         print(session.newDiagnostics())
         XCTAssertTrue(after.contains("/private/var/lib/brighton/cydia-ready"))
-        XCTAssertTrue(after.contains("/Applications/Cydia.app/Cydia"))
+        XCTAssertTrue(after.contains("/Applications/Melder.app/Melder"))
+        XCTAssertFalse(after.contains("/Applications/Cydia.app/Cydia"))
         let cache = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(after.contents(of:
             BrightonApplicationRegistration.path)), format: nil) as? [String: Any])
         let system = try XCTUnwrap(cache["System"] as? [String: Any])
-        XCTAssertNotNil(system["com.saurik.Cydia"])
+        XCTAssertNotNil(system["com.koutsie.melder"])
         XCTAssertNotNil(system["dev.brighton.ios5-install"])
         let log = String(decoding: try after.contents(of: "/private/var/log/brighton-cydia.log"), as: UTF8.self)
         XCTAssertTrue(log.contains("brighton-install-probe-complete"), log)

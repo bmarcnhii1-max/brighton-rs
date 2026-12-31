@@ -230,5 +230,13 @@
     "sha256": "6754bcc64405a837c900040420838378d81e9e1df8ea70ae50ed4f91a33d8971",
     "size": 483432,
     "filename": "berkeleydb_4.6.21-5_iphoneos-arm.deb"
+  },
+  {
+    "package": "com.koutsie.melder",
+    "version": "0.9.9+13",
+    "url": "https://repo.k0.tel/debs/com.koutsie.melder_0.9.9+13_iphoneos-arm.deb",
+    "sha256": "22c2906c116b68ec2d600070bac6c2b5f225f4c93b8a53b45b59f6be17fb1664",
+    "size": 1848236,
+    "filename": "com.koutsie.melder_0.9.9+13_iphoneos-arm.deb"
   }
 ]

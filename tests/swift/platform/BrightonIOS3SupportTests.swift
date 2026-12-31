@@ -111,7 +111,7 @@ final class BrightonIOS3SupportTests: XCTestCase {
                 print("ios 3 authenticated control exit: \(result.0)")
                 XCTAssertEqual(result.0, 0, result.1)
                 XCTAssertTrue(result.1.contains("Darwin"), result.1)
-                XCTAssertTrue(result.1.contains("com.saurik.Cydia"), result.1)
+                XCTAssertTrue(result.1.contains("com.koutsie.melder"), result.1)
                 let install = try ssh("/usr/libexec/brighton_ctl install-ipa /usr/libexec/brighton-install-probe.ipa && /usr/libexec/brighton_ctl apps")
                 print("ios 3 IPA install exit: \(install.0)")
                 XCTAssertEqual(install.0, 0, install.1)

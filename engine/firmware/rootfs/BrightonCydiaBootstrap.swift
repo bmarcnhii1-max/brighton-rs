@@ -276,7 +276,8 @@ enum BrightonCydiaBootstrap {
         }
         // imported disks without brighton_netd have no link for the forward to reach
         let wantsSSH = (ios5 || flags & BrightonDiskOptions.network != 0) && builder.contains("/usr/libexec/brighton_netd")
-        let application = try builder.resolvedPath("/Applications/Cydia.app/Cydia")
+        let melder = try builder.resolvedPath("/Applications/Melder.app/Melder")
+        let application = try builder.contains(melder) ? melder : builder.resolvedPath("/Applications/Cydia.app/Cydia")
         let cydia = builder.contains(application)
         let stashingChanged = try cydia && device.services.firmware == .ios3 && preventIOS3PackageStashing(in: builder)
         let aptPath = try builder.resolvedPath(aptConfigurationPath, resolvingFinalComponent: false)

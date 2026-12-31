@@ -201,12 +201,15 @@ final class BrightonCydiaTests: XCTestCase {
             }
         }
         XCTAssertTrue(builder.contains("/private/var/lib/brighton/cydia-ready"))
-        XCTAssertTrue(builder.contains("/Applications/Cydia.app/Cydia"))
-        for name in ["GameKit@2x.artwork", "GameKit@2x~iphone.artwork"] {
+        XCTAssertTrue(builder.contains("/Applications/Melder.app/Melder"))
+        XCTAssertFalse(builder.contains("/Applications/Cydia.app/Cydia"))
+        let apps = try BrightonApps.list(in: builder, icons: false)
+        XCTAssertTrue(apps.contains { $0.bundleIdentifier == "com.koutsie.melder" && $0.isProtected })
+        for name in ["GameKit@2x.artwork", "GameKit@2x~iphone.artwork"] where session.device == .iPodTouch4 {
             XCTAssertTrue(builder.contains("/System/Library/Frameworks/GameKit.framework/" + name), name)
         }
         let status = String(decoding: try builder.contents(of: "/private/var/lib/dpkg/status"), as: UTF8.self)
-        for package in ["cydia", "dpkg", "apt7", "ncurses", "firmware"] {
+        for package in ["com.koutsie.melder", "cydia", "dpkg", "apt7", "ncurses", "firmware"] {
             let record = status.components(separatedBy: "\n\n").first { $0.hasPrefix("Package: " + package + "\n") }
             XCTAssertTrue(record?.contains("Status: install ok installed") == true, package)
         }
