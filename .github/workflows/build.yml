@@ -132,6 +132,11 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
       - if: matrix.host == 'android'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           # Android native core is the Rust brighton-core (scripts/build_core_android.sh
           # drives scripts/build_core_rust.sh android); no Swift or OpenSSL needed.
@@ -140,6 +145,11 @@ jobs:
           llvm="$BRIGHTON_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export BRIGHTON_AR="$llvm/llvm-ar" BRIGHTON_RANLIB="$llvm/llvm-ranlib"
           export BRIGHTON_CC="$llvm/clang"
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then echo "missing ANDROID_KEYSTORE_BASE64 secret" >&2; exit 1; fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/brighton-release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/brighton-release.jks" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
+            > app/flutter/android/key.properties
           rustup target add aarch64-linux-android
           bash scripts/package_android.sh
       - uses: actions/upload-artifact@v4
