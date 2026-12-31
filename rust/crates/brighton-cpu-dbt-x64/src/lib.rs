@@ -9,6 +9,8 @@
 
 use core::ptr;
 
+pub mod a64;
+
 #[path = "dbtr/mmu.rs"]
 mod mmu;
 #[path = "dbtr/cpu.rs"]
@@ -23,6 +25,7 @@ pub mod x64;
 
 pub mod backend;
 
+pub use a64::{A64Compiler, A64Host};
 pub use backend::{ExecutableJit, X64Compiler, X64Host};
 
 /// Mirror of the legacy C ABI `struct brighton_tlb`.

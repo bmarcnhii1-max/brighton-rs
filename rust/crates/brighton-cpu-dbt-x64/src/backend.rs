@@ -331,11 +331,11 @@ impl X64Host {
     }
 }
 
-unsafe fn engine_from_context(context: *mut u8) -> *mut DBTEngine {
+pub(crate) unsafe fn engine_from_context(context: *mut u8) -> *mut DBTEngine {
     if context.is_null() {
         return ptr::null_mut();
     }
-    ptr::read(context.add(Context::ENGINE) as *const *mut DBTEngine)
+    ptr::read_unaligned(context.add(Context::ENGINE) as *const *mut DBTEngine)
 }
 
 unsafe extern "C" fn fallback_interpret(context: *mut u8, expected_next: u32) -> u32 {
@@ -354,7 +354,10 @@ unsafe extern "C" fn snippet_helper(context: *mut u8, index: u32) -> u32 {
     (&mut *engine).run_snippet(index as usize)
 }
 
-unsafe extern "C" fn fast_interpret_in_place(context: *mut u8, expected_next: u32) -> u32 {
+pub(crate) unsafe extern "C" fn fast_interpret_in_place(
+    context: *mut u8,
+    expected_next: u32,
+) -> u32 {
     let result = crate::interpreter::brighton_interpret_try(context, expected_next);
     if result != 2 {
         return result;

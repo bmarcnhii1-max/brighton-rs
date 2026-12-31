@@ -12,7 +12,7 @@ BRIGHTON_JAVA_HOME="$JAVA_HOME" ./scripts/test_android_host.sh
   flutter pub get
   flutter analyze
   flutter test
-  flutter build apk --build-number=5 --release --target-platform android-arm64
+  flutter build apk --build-number=6 --release --target-platform android-arm64
 )
 
 apk=app/flutter/build/app/outputs/flutter-apk/app-release.apk

@@ -229,6 +229,10 @@ pub trait HostBackend: Send {
     fn executable_base(&self) -> usize {
         0
     }
+
+    /// Tells the host where the engine's emitted runtime and blocks live in
+    /// executable memory. The default emitter leaves this to the backend.
+    fn set_executable_base(&mut self, _base: usize) {}
 }
 
 pub struct NullHost;
@@ -586,9 +590,19 @@ impl DBTEngine {
             self.refill_thunks = layout.refill_thunks;
             self.runtime_end = (layout.length + 63) & !63;
             self.cursor = self.runtime_end;
+            let base = self
+                .region
+                .executable_base()
+                .map_or(0, |pointer| pointer as usize);
+            self.host.set_executable_base(base);
             return;
         }
         self.emit_a64_runtime();
+        let base = self
+            .region
+            .executable_base()
+            .map_or(0, |pointer| pointer as usize);
+        self.host.set_executable_base(base);
     }
 
     fn emit_a64_runtime(&mut self) {

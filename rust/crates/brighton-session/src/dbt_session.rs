@@ -16,10 +16,22 @@ use brighton_cpu::armv7::{Access as CpuAccess, Cp15State as CpuCp15, Cpu};
 use brighton_cpu_dbt::constants::cpu::TLB_ENTRIES;
 use brighton_cpu_dbt::cp15::CP15State;
 use brighton_cpu_dbt::dbt_engine::{
-    DbtCpu, EngineOptions, MemoryAccess, RunResult, Statistics, DBTEngine,
+    DbtCpu, MemoryAccess, RunResult, Statistics,
 };
+#[cfg(any(
+    all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")),
+    all(target_arch = "aarch64", any(target_os = "android", target_os = "linux"))
+))]
+use brighton_cpu_dbt::dbt_engine::{DBTEngine, EngineOptions};
+#[cfg(any(
+    all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")),
+    all(target_arch = "aarch64", any(target_os = "android", target_os = "linux"))
+))]
 use brighton_cpu_dbt::rust_block_translator::RustBlockTranslator;
+#[cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))]
 use brighton_cpu_dbt_x64::{ExecutableJit, X64Compiler, X64Host};
+#[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux")))]
+use brighton_cpu_dbt_x64::{A64Compiler, A64Host, ExecutableJit};
 use brighton_memory::{FastPathRegion, MemoryAccessError, MemoryBus, SharedSegmentedMemoryBus};
 
 const BANKS: usize = 6;
@@ -819,6 +831,9 @@ pub fn dbt_requested() -> bool {
     let platform_supported = cfg!(all(
         target_arch = "x86_64",
         any(target_os = "windows", target_os = "linux")
+    )) || cfg!(all(
+        target_arch = "aarch64",
+        any(target_os = "android", target_os = "linux")
     ));
     if !platform_supported {
         return false;
@@ -888,7 +903,46 @@ impl DbtSession {
             session.refresh_stop_addresses();
             Some(session)
         }
-        #[cfg(not(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux"))))]
+        #[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux")))]
+        {
+            let region = ExecutableJit::default_region()?;
+            let host = A64Host::new();
+            let options = EngineOptions {
+                async_translation: std::env::var("BRIGHTON_ASYNC_TRANSLATION").is_ok(),
+                rust_block_translation: true,
+                rust_interpreter: std::env::var("BRIGHTON_SWIFT_INTERPRETER").is_err(),
+                rust_tlb_refill: true,
+                record_blocks: std::env::var("BRIGHTON_DBT_RECORD_BLOCKS").is_ok(),
+                measure_translation: std::env::var("BRIGHTON_DBT_MEASURE").is_ok(),
+                time_interpreted: std::env::var("BRIGHTON_DBT_TIME_INTERPRETED").is_ok(),
+                profile_interpreted: std::env::var("BRIGHTON_DBT_PROFILE_INTERPRETED").is_ok(),
+                translation_limit: usize::MAX,
+            };
+            let adapter = SessionDbtCpu::new(cpu.clone(), shared.clone());
+            let factory: brighton_cpu_dbt::dbt_engine::CompilerFactory = Box::new(|collect| {
+                RustBlockTranslator::with_backend(collect, Some(Box::new(A64Compiler)))
+            });
+            let engine = DBTEngine::new_with_compiler(
+                Box::new(adapter),
+                Box::new(region),
+                Box::new(host),
+                cache_bytes,
+                options,
+                Some(factory),
+            )?;
+            let mut session = Self {
+                engine,
+                cpu,
+                shared,
+                stop_addresses: HashSet::new(),
+            };
+            session.refresh_stop_addresses();
+            Some(session)
+        }
+        #[cfg(not(any(
+            all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")),
+            all(target_arch = "aarch64", any(target_os = "android", target_os = "linux"))
+        )))]
         {
             let _ = (cpu, shared, cache_bytes);
             None
