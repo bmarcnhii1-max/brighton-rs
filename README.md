@@ -30,6 +30,10 @@ the console shows the guest screen, sends touch and button input, and
 exposes the guest ssh endpoint. see the [console guide](docs/hosts/flutter.md)
 for controls, disk paths and how to boot an existing prepared disk.
 
+new guests use [melder](https://ios.cfw.guide/using-melder/) for packages.
+brighton keeps the firmware and apt tools from cydia. updating brighton leaves
+the package manager on an existing disk in place.
+
 ## build
 
 the [build guide](docs/hosts/canary.md) covers dependencies, build
