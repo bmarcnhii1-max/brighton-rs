@@ -374,6 +374,27 @@ final class BrightonDiskTests: XCTestCase {
         XCTAssertEqual(try reopened.read(BrightonDiskEditor.filesFolder + "/added.txt"), Array("saved after interrupted boot".utf8))
     }
 
+    func testInstallOnlyClearsLaunchServicesDatabases() throws {
+        try hfsFixture()
+        let builder = try RootFilesystemBuilder(volume: HFSPlusVolume(source: FileVolumeSource(url: disk)))
+        try IPAInstaller.clearLaunchServicesCache(in: builder)
+        var path = "/private"
+        for name in ["var", "mobile", "Library", "Caches"] {
+            path += "/" + name
+            if !builder.contains(path) { try builder.addFolder(path, owner: 501, group: 501, mode: 0o755) }
+        }
+        let database = path + "/com.apple.LaunchServices-045.csstore"
+        let other = path + "/unrelated.csstore"
+        for file in [database, other] {
+            try builder.installFile(file, contents: [42], owner: 501, group: 501, mode: 0o644)
+        }
+        try builder.addFolder(database + ".csstore", owner: 501, group: 501, mode: 0o755)
+        try IPAInstaller.clearLaunchServicesCache(in: builder)
+        XCTAssertFalse(builder.contains(database))
+        XCTAssertTrue(builder.isFolder(at: database + ".csstore"))
+        XCTAssertEqual(try builder.contents(of: other), [42])
+    }
+
     func testResizeToSixteenGiBAndShrinkPreservesForksAndBackup() throws {
         try hfsFixture()
         let original = try Data(contentsOf: disk)

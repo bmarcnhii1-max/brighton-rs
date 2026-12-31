@@ -205,15 +205,19 @@ enum IPAInstaller {
                                             owner: mobile, group: mobile, template: "/private/etc/fstab")
             }
         }
-        // drop stale LaunchServices databases so iOS 6 picks up newly installed user apps on the next boot
-        let caches = "/private/var/mobile/Library/Caches"
-        if builder.contains(caches) {
-            for entry in try builder.children(of: caches)
-                where entry.name.hasPrefix("com.apple.LaunchServices-") && entry.name.hasSuffix(".csstore") {
-                try builder.remove(caches + "/" + entry.name)
-            }
-        }
+        try clearLaunchServicesCache(in: builder)
         return archives.map { InstalledApp(name: $0.appName, bundleIdentifier: $0.bundleIdentifier, payloadBytes: $0.payloadBytes) }
+    }
+
+    // ios 6 keeps newly installed user apps off the home screen while the old database exists
+    static func clearLaunchServicesCache(in builder: RootFilesystemBuilder) throws {
+        let caches = "/private/var/mobile/Library/Caches"
+        guard builder.isFolder(at: caches) else { return }
+        for entry in try builder.children(of: caches)
+            where entry.name.hasPrefix("com.apple.LaunchServices-") && entry.name.hasSuffix(".csstore") {
+            let path = caches + "/" + entry.name
+            if !builder.isFolder(at: path) { try builder.remove(path) }
+        }
     }
 
     private static func extractAndValidate(_ reader: ZipArchiveReader, staging: URL, expandedLimit: UInt64) throws -> AppArchive {
