@@ -902,6 +902,8 @@ void main() {
       await tester.tap(find.text('Дополнения и патчи'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.widgetWithText(SwitchListTile, 'Melder'), findsOneWidget);
+      expect(find.text('Cydia'), findsNothing);
       final listsOption = find.widgetWithText(SwitchListTile, 'Списки iOS');
       await tester.ensureVisible(listsOption);
       expect(tester.widget<SwitchListTile>(listsOption).value, isTrue);
