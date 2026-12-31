@@ -180,6 +180,11 @@ pub fn flag_store(flag: &AtomicI32, value: i32) {
     flag.store(value, Ordering::Release);
 }
 
+#[cfg(all(target_os = "macos"))]
+extern "C" {
+    fn pthread_jit_write_protect_np(enabled: i32);
+}
+
 /// Raw C-compatible acquire load of an `int32_t` flag.
 ///
 /// # Safety
@@ -315,10 +320,20 @@ impl JitRegion {
             ));
         }
         if !bytes.is_empty() {
+            // macOS arm64 MAP_JIT pages are execute-only until the current
+            // thread switches them writable.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            unsafe {
+                pthread_jit_write_protect_np(0);
+            }
             // SAFETY: bounds checked; destination is the writable alias of
             // this region and does not overlap the source slice.
             unsafe {
                 ptr::copy_nonoverlapping(bytes.as_ptr(), self.writable.add(offset), bytes.len());
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            unsafe {
+                pthread_jit_write_protect_np(1);
             }
         }
         self.invalidate(offset, bytes.len())

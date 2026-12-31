@@ -19,18 +19,18 @@ use brighton_cpu_dbt::dbt_engine::{
     DbtCpu, MemoryAccess, RunResult, Statistics,
 };
 #[cfg(any(
-    all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")),
-    all(target_arch = "aarch64", any(target_os = "android", target_os = "linux"))
+    all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux", target_os = "macos")),
+    all(target_arch = "aarch64", any(target_os = "android", target_os = "linux", target_os = "macos"))
 ))]
 use brighton_cpu_dbt::dbt_engine::{DBTEngine, EngineOptions};
 #[cfg(any(
-    all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")),
-    all(target_arch = "aarch64", any(target_os = "android", target_os = "linux"))
+    all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux", target_os = "macos")),
+    all(target_arch = "aarch64", any(target_os = "android", target_os = "linux", target_os = "macos"))
 ))]
 use brighton_cpu_dbt::rust_block_translator::RustBlockTranslator;
-#[cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))]
+#[cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 use brighton_cpu_dbt_x64::{ExecutableJit, X64Compiler, X64Host};
-#[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux")))]
+#[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux", target_os = "macos")))]
 use brighton_cpu_dbt_x64::{A64Compiler, A64Host, ExecutableJit};
 use brighton_memory::{FastPathRegion, MemoryAccessError, MemoryBus, SharedSegmentedMemoryBus};
 
@@ -830,10 +830,10 @@ impl DbtCpu for SessionDbtCpu {
 pub fn dbt_requested() -> bool {
     let platform_supported = cfg!(all(
         target_arch = "x86_64",
-        any(target_os = "windows", target_os = "linux")
+        any(target_os = "windows", target_os = "linux", target_os = "macos")
     )) || cfg!(all(
         target_arch = "aarch64",
-        any(target_os = "android", target_os = "linux")
+        any(target_os = "android", target_os = "linux", target_os = "macos")
     ));
     if !platform_supported {
         return false;
@@ -864,7 +864,7 @@ impl DbtSession {
         if !dbt_requested() {
             return None;
         }
-        #[cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))]
+        #[cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux", target_os = "macos")))]
         {
             let region = ExecutableJit::default_region()?;
             let host = X64Host::new();
@@ -903,7 +903,7 @@ impl DbtSession {
             session.refresh_stop_addresses();
             Some(session)
         }
-        #[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux")))]
+        #[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux", target_os = "macos")))]
         {
             let region = ExecutableJit::default_region()?;
             let host = A64Host::new();
@@ -940,8 +940,8 @@ impl DbtSession {
             Some(session)
         }
         #[cfg(not(any(
-            all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")),
-            all(target_arch = "aarch64", any(target_os = "android", target_os = "linux"))
+            all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux", target_os = "macos")),
+            all(target_arch = "aarch64", any(target_os = "android", target_os = "linux", target_os = "macos"))
         )))]
         {
             let _ = (cpu, shared, cache_bytes);
