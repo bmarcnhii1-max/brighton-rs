@@ -214,6 +214,10 @@ final class BrightonSessionTests: XCTestCase {
         let snapshot = session.snapshot()
         XCTAssertEqual(snapshot.state, .shutDown)
         XCTAssertEqual(snapshot.retiredInstructions, 2)
+        let diagnostics = session.newDiagnostics()
+        for field in ["ios boot()", "howto=00000008", "r2=", "lr=", "sp="] {
+            XCTAssertTrue(diagnostics.contains(field), diagnostics)
+        }
         XCTAssertTrue(session.stop().storageFlushed)
     }
 
