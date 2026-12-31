@@ -333,7 +333,8 @@ class _DesktopConsoleState extends State<DesktopConsole> {
           ],
         ),
       );
-      if (!mounted || !_canResizeDisk || confirmed != true) return;
+      if (!mounted || !_canResizeDisk || confirmed != true ||
+          diskPath != _selectedDiskPath()) return;
       await _resizeDisk(diskPath, selected);
       return;
     }
@@ -367,16 +368,16 @@ class _DesktopConsoleState extends State<DesktopConsole> {
 
   Future<void> _resizeDisk(String diskPath, int gib) async {
     final runtime = _runtime.text.trim();
-    final tool = File('$runtime/BrightonDiskTool$desktopExecutableSuffix');
-    if (!tool.existsSync()) {
+    final tool = File('$runtime/BrightonDiskTool$desktopExecutableSuffix').absolute;
+    if (runtime.isEmpty || !tool.existsSync()) {
       _notify(context.strings.operationError);
       return;
     }
-    _resizing.value = true;
+    setState(() => _resizing.value = true);
     try {
       final result = await Process.run(
         tool.path,
-        ['resize', diskPath, '$gib'],
+        ['resize', File(diskPath).absolute.path, '$gib'],
         workingDirectory: runtime,
       );
       _log('${result.stdout}${result.stderr}');
@@ -391,8 +392,12 @@ class _DesktopConsoleState extends State<DesktopConsole> {
       _log('$error\n');
       if (mounted) _notify(context.strings.operationError);
     } finally {
-      _resizing.value = false;
-      if (mounted) _refreshDisk();
+      if (mounted) {
+        setState(() {
+          _resizing.value = false;
+          _diskReady = _checkDisk();
+        });
+      }
     }
   }
 
@@ -868,6 +873,10 @@ class _DesktopConsoleState extends State<DesktopConsole> {
   /// a running one is stopped for it and started again
   Future<void> _dropped(MethodCall call) async {
     if (call.method != 'drop' || !mounted || _installing) return;
+    if (_resizing.value) {
+      _notify(context.strings.busy);
+      return;
+    }
     final ipas = [
       for (final path in (call.arguments as List).cast<String>())
         if (path.toLowerCase().endsWith('.ipa')) path,
@@ -1282,7 +1291,7 @@ class _DesktopConsoleState extends State<DesktopConsole> {
 
   Widget _panel(BrightonStrings strings, {required bool horizontal}) {
     final running = _session != null;
-    final busy = _starting != null || _stopping;
+    final busy = _starting != null || _stopping || _resizing.value;
     final port = _sshPort.value;
     final custom = _guest.text.trim().isNotEmpty;
     final profile = _activeGuest ?? (custom ? null : _selected);

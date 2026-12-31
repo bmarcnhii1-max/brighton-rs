@@ -25,7 +25,9 @@ and free space for the firmware and disk. `BRIGHTON_PYTHON` can set the interpre
 
 choose a firmware and disk size (2, 4, 8 or 16 GiB) and press **Start**. brighton downloads the
 pinned apple ipsw, checks its size and sha-256, prepares the disk and starts ios.
-new disks default to 4 GiB. changing the size does not resize an existing disk. `BRIGHTON_DATA_DIR` overrides the app's
+new disks default to 4 GiB. to resize an existing disk, stop ios and choose **Current disk size** in settings.
+the previous image is saved as `disk.previous.hfs` next to `disk.hfs`.
+`BRIGHTON_DATA_DIR` overrides the app's
 guest data directory. the default on linux is
 `${XDG_DATA_HOME:-~/.local/share}/brighton/guests`.
 
